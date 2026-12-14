@@ -1,4 +1,0 @@
-
-1 pages crawled from http://127.0.0.1:18766/
-heaviest page /: ~106 KB | html 3 | JS 34 (gz) | CSS 5 (gz) | fonts 65 | images 0
-0 FAIL, 0 WARN

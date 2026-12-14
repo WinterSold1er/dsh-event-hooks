@@ -9,10 +9,11 @@ test('normalizeConfig fills defaults', () => {
   assert.equal(config.interpreters.python, 'python3')
   assert.equal(config.interpreters.shell, '/bin/bash')
   assert.equal(config.timeoutMs, 20_000)
-  assert.deepEqual(config.notify.events, ['turn-complete', 'needs-input', 'needs-approval'])
-  assert.equal(config.push.port, 18_765)
-  assert.equal(config.push.path, '/ws')
+  assert.equal(config.includeSubagents, false)
   assert.deepEqual(config.hooks, [])
+  // 0.2.0 removed the push channel: no push/notify keys remain.
+  assert.equal(config.push, undefined)
+  assert.equal(config.notify, undefined)
 })
 
 test('normalizeConfig keeps explicit interpreters and environment', () => {
@@ -36,9 +37,9 @@ test('normalizeConfig keeps explicit interpreters and environment', () => {
 })
 
 test('normalizeConfig rejects invalid values loudly', () => {
-  assert.throws(() => normalizeConfig({ push: { port: 70_000 } }), /push\.port/)
-  assert.throws(() => normalizeConfig({ push: { path: 'ws' } }), /push\.path/)
   assert.throws(() => normalizeConfig({ interpreters: { python: '' } }), /interpreters\.python/)
+  assert.throws(() => normalizeConfig({ interpreters: { shell: '   ' } }), /interpreters\.shell/)
+  assert.throws(() => normalizeConfig({ timeoutMs: 0 }), /timeoutMs/)
   assert.throws(
     () => normalizeConfig({ hooks: [{ name: 'x', runtime: 'ruby', script: 'x' }] }),
     /runtime/,
@@ -58,20 +59,33 @@ test('normalizeConfig rejects invalid values loudly', () => {
 })
 
 test('Config["~standard"].validate returns the normalized value for a valid config', () => {
-  const result = Config['~standard'].validate({ push: { port: 19_000 } })
+  const result = Config['~standard'].validate({ timeoutMs: 5000 })
   assert.equal(result.issues, undefined, 'a valid config must not report issues')
   assert.ok(result.value && typeof result.value === 'object', 'a valid config must return a value')
-  assert.equal(result.value.push.port, 19_000)
+  assert.equal(result.value.timeoutMs, 5000)
   assert.equal(result.value.enabled, true, 'defaults must be filled in')
-  assert.deepEqual(result.value.notify.events, ['turn-complete', 'needs-input', 'needs-approval'])
 })
 
 test('Config["~standard"].validate reports issues for an invalid config', () => {
-  const result = Config['~standard'].validate({ push: { port: 99_999 } })
+  const result = Config['~standard'].validate({ interpreters: { python: '' } })
   assert.equal(result.value, undefined, 'an invalid config must not return a value')
   assert.ok(Array.isArray(result.issues) && result.issues.length >= 1, 'issues must be a non-empty array')
   assert.ok(
-    result.issues.some(issue => String(issue.message).includes('push.port')),
-    `issue message must mention push.port, got: ${JSON.stringify(result.issues)}`,
+    result.issues.some(issue => String(issue.message).includes('interpreters.python')),
+    `issue message must mention interpreters.python, got: ${JSON.stringify(result.issues)}`,
   )
+})
+
+test('normalizeConfig defaults service.url to the local studio relay', () => {
+  const config = normalizeConfig({})
+  assert.deepEqual(config.service, { url: 'http://127.0.0.1:18765' })
+})
+
+test('normalizeConfig keeps an explicit service.url and rejects bad ones', () => {
+  const config = normalizeConfig({ service: { url: 'http://192.168.1.10:18765/' } })
+  assert.equal(config.service.url, 'http://192.168.1.10:18765/')
+  assert.throws(() => normalizeConfig({ service: { url: 'not a url' } }), /service\.url/)
+  assert.throws(() => normalizeConfig({ service: { url: 'ftp://example.com' } }), /service\.url/)
+  assert.throws(() => normalizeConfig({ service: { url: '   ' } }), /service\.url/)
+  assert.throws(() => normalizeConfig({ service: 'http://example.com' }), /service must be an object/)
 })

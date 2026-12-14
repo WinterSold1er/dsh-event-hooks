@@ -1,95 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
-import { createServer } from 'node:net'
-import { connect } from 'node:net'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, createRuntime } from '../index.js'
+import { UI_ROUTE_PATH } from '../lib/ui-routes.js'
 
-const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+/**
+ * Host-level tests without any server: a ctx double plus hooks that write
+ * their stdin (or environment) into temp files. The plugin ships no network
+ * surface since 0.2.0, so nothing is started, bound or torn down here.
+ */
 
-/** Minimal RFC 6455 client over a raw socket (no third-party deps). */
-async function connectWs(port, path = '/ws') {
-  const key = randomBytes(16).toString('base64')
-  const socket = connect(port, '127.0.0.1')
-  const state = { socket, buffer: Buffer.alloc(0), error: undefined, ended: false }
-  socket.on('data', chunk => {
-    state.buffer = Buffer.concat([state.buffer, chunk])
-    state.notify?.()
-  })
-  socket.on('error', error => {
-    state.error = error
-    state.notify?.()
-  })
-  socket.on('close', () => {
-    state.ended = true
-    state.notify?.()
-  })
-  await new Promise(resolve => socket.once('connect', resolve))
-  socket.write(
-    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\n`
-    + `Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
-  )
-  while (!state.buffer.includes('\r\n\r\n')) {
-    await waitForData(state)
-  }
-  const expected = createHash('sha1').update(key + GUID).digest('base64')
-  const split = state.buffer.indexOf('\r\n\r\n') + 4
-  const head = state.buffer.subarray(0, split).toString('latin1')
-  state.buffer = state.buffer.subarray(split)
-  assert.match(head, /101 Switching Protocols/)
-  assert.ok(head.includes(`Sec-WebSocket-Accept: ${expected}`), head)
-  return state
-}
-
-function waitForData(state) {
-  return new Promise((resolve, reject) => {
-    if (state.error) return reject(state.error)
-    state.notify = () => {
-      if (state.error) {
-        state.notify = undefined
-        return reject(state.error)
-      }
-      state.notify = undefined
-      resolve()
-    }
-  })
-}
-
-async function readFrame(state) {
-  for (;;) {
-    if (state.buffer.length >= 2) {
-      const length = state.buffer[1] & 0x7f
-      const offset = length === 126 ? 4 : 2
-      const actual = length === 126 ? state.buffer.readUInt16BE(2) : length
-      if (state.buffer.length >= offset + actual) {
-        const opcode = state.buffer[0] & 0x0f
-        const payload = state.buffer.subarray(offset, offset + actual)
-        state.buffer = state.buffer.subarray(offset + actual)
-        return { opcode, payload }
-      }
-    }
-    await waitForData(state)
-  }
-}
-
-function readMessage(state) {
-  return readFrame(state).then(frame => {
-    assert.equal(frame.opcode, 0x1)
-    return JSON.parse(frame.payload.toString('utf8'))
-  })
-}
-
-/** A ctx double: collects handlers, runs effects eagerly, records log lines. */
+/** A ctx double: collects handlers and records log lines. */
 function fakeCtx() {
   const handlers = new Map()
-  const cleanups = []
+  const injects = []
   const logs = { info: [], warn: [], error: [] }
   return {
     handlers,
-    cleanups,
+    injects,
     logs,
     logger: {
       info: message => logs.info.push(message),
@@ -101,43 +31,24 @@ function fakeCtx() {
       handlers.get(name).push(fn)
       return () => {}
     },
-    effect(fn) {
-      const cleanup = fn()
-      cleanups.push(cleanup)
-      return cleanup
+    inject(services, callback) {
+      injects.push({ services, callback })
+      return () => {}
     },
   }
 }
 
-function baseConfig(overrides = {}) {
-  return {
-    push: { host: '127.0.0.1', port: 0, token: '' },
-    ...overrides,
-  }
+/** Drive one collected `ctx.inject` callback with a webServer double. */
+function driveInject(ctx, services, webCtx) {
+  const entry = ctx.injects.find(item => item.services.includes(services))
+  assert.ok(entry, `expected an ctx.inject registration for ${services}`)
+  entry.callback(webCtx)
 }
 
-function sessionEventHandlers(ctx) {
+function sessionEventHandler(ctx) {
   const list = ctx.handlers.get('session/event')
   assert.ok(list && list.length === 1, 'session/event handler must be registered once')
   return list[0]
-}
-
-/** Run every collected cleanup; dispose must be idempotent and the port must free up. */
-async function cleanup(ctx, runtime) {
-  for (const fn of ctx.cleanups) await fn?.()
-  if (!runtime) return
-  await runtime.dispose()
-  assert.equal(runtime.dispose(), undefined, 'dispose must be idempotent')
-  if (runtime.push) await expectPortFreed(runtime.push.port)
-}
-
-/** Assert the port is free by re-binding it (fails if the server is still up). */
-async function expectPortFreed(port) {
-  await new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => server.close(() => resolve()))
-  })
 }
 
 function delay(ms) {
@@ -145,202 +56,13 @@ function delay(ms) {
 }
 
 /** Poll `predicate` until true; throw when the deadline passes. */
-async function waitFor(predicate, description, timeoutMs = 2_000) {
+async function waitFor(predicate, description, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`)
     await delay(20)
   }
 }
-
-test('host: turn/end completed and error map to phone notifications', async () => {
-  const ctx = fakeCtx()
-  // turn-error is not in the default notify list; subscribe explicitly.
-  let runtime
-  try {
-    runtime = createRuntime(ctx, baseConfig({ notify: { events: ['turn-complete', 'turn-error'] } }), { register: true })
-    await runtime.push.start()
-    const client = await connectWs(runtime.push.port)
-    try {
-      const onSessionEvent = sessionEventHandlers(ctx)
-      const session = { id: 's1', header: { origin: 'main', cwd: '/home/csy/project' } }
-
-      onSessionEvent(session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
-      const completed = await readMessage(client)
-      assert.equal(completed.title, 'DSH 会话完成')
-      assert.match(completed.content, /project/)
-      assert.match(completed.content, /第 2 轮已完成/)
-
-      onSessionEvent(session, {
-        type: 'turn/end',
-        data: { turn: 3, reason: { kind: 'error', error: { message: 'provider exploded' } } },
-      })
-      const errored = await readMessage(client)
-      assert.equal(errored.title, 'DSH 会话出错')
-      assert.match(errored.content, /provider exploded/)
-    } finally {
-      client.socket.destroy()
-    }
-  } finally {
-    await cleanup(ctx, runtime)
-  }
-})
-
-test('host: max-tokens and blocked map to new events; default notify excludes them', async () => {
-  const ctx = fakeCtx()
-  let runtime
-  try {
-    runtime = createRuntime(ctx, baseConfig(), { register: true })
-    await runtime.push.start()
-    const port = runtime.push.port
-    const client = await connectWs(port)
-    try {
-      assert.ok(!runtime.config.notify.events.includes('turn-max-tokens'))
-      assert.ok(!runtime.config.notify.events.includes('turn-blocked'))
-
-      const onSessionEvent = sessionEventHandlers(ctx)
-      const session = { id: 's1', header: { origin: 'main', cwd: '' } }
-      onSessionEvent(session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'max-tokens' } } })
-      onSessionEvent(session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'blocked' } } })
-      await delay(150)
-      // Default notify.events must not push these; nothing may arrive.
-      assert.equal(client.buffer.length, 0, `unexpected push bytes: ${client.buffer.toString('utf8')}`)
-    } finally {
-      client.socket.destroy()
-    }
-  } finally {
-    await cleanup(ctx, runtime)
-  }
-
-  // With explicit notify subscriptions the same events do map to titles.
-  const ctx2 = fakeCtx()
-  let runtime2
-  try {
-    runtime2 = createRuntime(ctx2, baseConfig({ notify: { events: ['turn-max-tokens', 'turn-blocked'] } }), { register: true })
-    await runtime2.push.start()
-    const client2 = await connectWs(runtime2.push.port)
-    try {
-      const onSessionEvent = sessionEventHandlers(ctx2)
-      const session = { id: 's2', header: { origin: 'main', cwd: '/tmp/proj' } }
-      onSessionEvent(session, { type: 'turn/end', data: { turn: 7, reason: { kind: 'max-tokens' } } })
-      const maxTokens = await readMessage(client2)
-      assert.equal(maxTokens.title, 'DSH 会话触及输出上限')
-
-      onSessionEvent(session, { type: 'turn/end', data: { turn: 8, reason: { kind: 'blocked' } } })
-      const blocked = await readMessage(client2)
-      assert.equal(blocked.title, 'DSH 会话被阻塞')
-    } finally {
-      client2.socket.destroy()
-    }
-  } finally {
-    await cleanup(ctx2, runtime2)
-  }
-})
-
-test('host: subagent turns are not pushed by default', async () => {
-  const ctx = fakeCtx()
-  let runtime
-  try {
-    runtime = createRuntime(ctx, baseConfig(), { register: true })
-    await runtime.push.start()
-    const client = await connectWs(runtime.push.port)
-    try {
-      const onSessionEvent = sessionEventHandlers(ctx)
-      onSessionEvent(
-        { id: 's1', header: { origin: 'subagent', cwd: '' } },
-        { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
-      )
-      await delay(150)
-      assert.equal(client.buffer.length, 0, 'subagent turn must not be pushed')
-    } finally {
-      client.socket.destroy()
-    }
-  } finally {
-    await cleanup(ctx, runtime)
-  }
-})
-
-test('host: user-questions and approval handlers return next() result', async () => {
-  const ctx = fakeCtx()
-  let runtime
-  try {
-    runtime = createRuntime(ctx, baseConfig(), { register: true })
-    await runtime.push.start()
-    const sentinel = { decision: 'continue', from: 'next' }
-    const questions = ctx.handlers.get('user-questions/request')
-    assert.ok(questions && questions.length === 1)
-    const questionResult = questions[0](
-      { questions: [{ question: 'pick one?' }], agent: { id: 'a1' } },
-      () => sentinel,
-    )
-    assert.equal(questionResult, sentinel, 'needs-input handler must not swallow next()')
-
-    const approvals = ctx.handlers.get('approval/request')
-    assert.ok(approvals && approvals.length === 1)
-    const approvalResult = approvals[0](
-      { toolName: 'bash', reason: 'write outside workspace', agent: { id: 'a1' } },
-      () => sentinel,
-    )
-    assert.equal(approvalResult, sentinel, 'approval handler must not swallow next()')
-  } finally {
-    await cleanup(ctx, runtime)
-  }
-})
-
-test('host: configured hooks receive payload with title/body and cancelKind', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'event-hooks-'))
-  const completeFile = join(dir, 'complete.json')
-  const abortedFile = join(dir, 'aborted.json')
-  const maxFile = join(dir, 'max.json')
-  const envFile = join(dir, 'env.txt')
-  const ctx = fakeCtx()
-  let runtime
-  try {
-    runtime = createRuntime(ctx, baseConfig({
-      hooks: [
-        { name: 'echo-complete', events: ['turn-complete'], runtime: 'shell', script: `cat > '${completeFile}'` },
-        { name: 'echo-aborted', events: ['turn-aborted'], runtime: 'shell', script: `cat > '${abortedFile}'` },
-        { name: 'echo-max', events: ['turn-max-tokens'], runtime: 'shell', script: `cat > '${maxFile}'` },
-        {
-          name: 'echo-env',
-          events: ['turn-complete'],
-          runtime: 'shell',
-          script: `printf '%s\\n%s\\n' "$DSH_TITLE" "$DSH_BODY" > '${envFile}'`,
-        },
-      ],
-    }), { register: true })
-    await runtime.push.start()
-    const onSessionEvent = sessionEventHandlers(ctx)
-    const session = { id: 's1', header: { origin: 'main', cwd: '/tmp/proj' } }
-    onSessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } })
-    onSessionEvent(session, {
-      type: 'turn/end',
-      data: { turn: 5, reason: { kind: 'aborted', reason: { kind: 'hook', detail: 'user stopped' } } },
-    })
-    onSessionEvent(session, { type: 'turn/end', data: { turn: 6, reason: { kind: 'max-tokens' } } })
-
-    await waitForNonEmptyFiles([completeFile, abortedFile, maxFile, envFile])
-
-    const complete = JSON.parse(await readFile(completeFile, 'utf8'))
-    assert.equal(complete.event, 'turn-complete')
-    assert.equal(complete.title, 'DSH 会话完成')
-    assert.ok(complete.body.length > 0, 'payload body must be populated')
-
-    const aborted = JSON.parse(await readFile(abortedFile, 'utf8'))
-    assert.equal(aborted.event, 'turn-aborted')
-    assert.equal(aborted.cancelKind, 'hook')
-
-    const max = JSON.parse(await readFile(maxFile, 'utf8'))
-    assert.equal(max.event, 'turn-max-tokens')
-    assert.equal(max.title, 'DSH 会话触及输出上限')
-
-    const envLines = (await readFile(envFile, 'utf8')).split('\n')
-    assert.equal(envLines[0], 'DSH 会话完成', 'DSH_TITLE must be populated')
-    assert.ok(envLines[1].length > 0, 'DSH_BODY must be populated')
-  } finally {
-    await cleanup(ctx, runtime)
-  }
-})
 
 async function waitForNonEmptyFiles(paths, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs
@@ -360,63 +82,329 @@ async function waitForNonEmptyFiles(paths, timeoutMs = 10_000) {
   }
 }
 
-test('host: warns once when the push server is open on a non-loopback host without a token', () => {
-  const warnings = []
-  const spyCtx = { logger: { warn: message => warnings.push(message) } }
-  createRuntime(spyCtx, { push: { host: '0.0.0.0', port: 0, token: '' } })
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /without a token/)
+/** Assert a hook never ran: the file is absent or still empty. */
+async function expectFileAbsent(path) {
+  let content
+  try {
+    content = await readFile(path, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return
+    throw error
+  }
+  assert.equal(content, '', `the hook must not have run (file exists): ${path}`)
+}
 
-  createRuntime(spyCtx, { push: { host: '127.0.0.1', port: 0, token: '' } })
-  createRuntime(spyCtx, { push: { host: 'localhost', port: 0, token: '' } })
-  createRuntime(spyCtx, { push: { host: '0.0.0.0', port: 0, token: 'secret' } })
-  assert.equal(warnings.length, 1, 'loopback or tokened configs must not warn')
+test('host: turn/end reasons map to events and hooks receive the full payload', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'event-hooks-'))
+  const completeFile = join(dir, 'complete.json')
+  const errorFile = join(dir, 'error.json')
+  const abortedFile = join(dir, 'aborted.json')
+  const maxFile = join(dir, 'max.json')
+  const blockedFile = join(dir, 'blocked.json')
+  const ctx = fakeCtx()
+  createRuntime(ctx, {
+    hooks: [
+      { name: 'echo-complete', events: ['turn-complete'], runtime: 'shell', script: `cat > '${completeFile}'` },
+      { name: 'echo-error', events: ['turn-error'], runtime: 'shell', script: `cat > '${errorFile}'` },
+      { name: 'echo-aborted', events: ['turn-aborted'], runtime: 'shell', script: `cat > '${abortedFile}'` },
+      { name: 'echo-max', events: ['turn-max-tokens'], runtime: 'shell', script: `cat > '${maxFile}'` },
+      { name: 'echo-blocked', events: ['turn-blocked'], runtime: 'shell', script: `cat > '${blockedFile}'` },
+    ],
+  }, { register: true })
+
+  const onSessionEvent = sessionEventHandler(ctx)
+  const session = { id: 's1', header: { origin: 'main', cwd: '/tmp/proj' } }
+  onSessionEvent(session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  onSessionEvent(session, {
+    type: 'turn/end',
+    data: { turn: 3, reason: { kind: 'error', error: { message: 'provider exploded' } } },
+  })
+  onSessionEvent(session, {
+    type: 'turn/end',
+    data: { turn: 4, reason: { kind: 'aborted', reason: { kind: 'hook', detail: 'user stopped' } } },
+  })
+  onSessionEvent(session, { type: 'turn/end', data: { turn: 5, reason: { kind: 'max-tokens' } } })
+  onSessionEvent(session, { type: 'turn/end', data: { turn: 6, reason: { kind: 'blocked' } } })
+
+  await waitForNonEmptyFiles([completeFile, errorFile, abortedFile, maxFile, blockedFile])
+
+  const complete = JSON.parse(await readFile(completeFile, 'utf8'))
+  assert.equal(complete.event, 'turn-complete')
+  assert.equal(complete.sessionId, 's1')
+  assert.equal(complete.sessionCwd, '/tmp/proj')
+  assert.equal(complete.turn, 2)
+  assert.equal(complete.reason, 'completed')
+  assert.ok(!Number.isNaN(Date.parse(complete.time)), 'payload must carry an ISO time')
+
+  const errored = JSON.parse(await readFile(errorFile, 'utf8'))
+  assert.equal(errored.event, 'turn-error')
+  assert.match(errored.error, /provider exploded/)
+  assert.equal(errored.summary, 'provider exploded', 'summary mirrors the event error')
+
+  const aborted = JSON.parse(await readFile(abortedFile, 'utf8'))
+  assert.equal(aborted.event, 'turn-aborted')
+  assert.equal(aborted.cancelKind, 'hook')
+
+  const max = JSON.parse(await readFile(maxFile, 'utf8'))
+  assert.equal(max.event, 'turn-max-tokens')
+
+  const blocked = JSON.parse(await readFile(blockedFile, 'utf8'))
+  assert.equal(blocked.event, 'turn-blocked')
 })
 
-test('host: disabled config registers nothing and starts no server', () => {
+test('host: forked turns and non turn/end events are ignored', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'event-hooks-'))
+  const file = join(dir, 'fork.json')
   const ctx = fakeCtx()
-  const returned = apply(ctx, { enabled: false, push: { host: '127.0.0.1', port: 0 } })
+  createRuntime(ctx, {
+    hooks: [{ name: 'echo', events: ['turn-complete'], runtime: 'shell', script: `cat > '${file}'` }],
+  }, { register: true })
+  const onSessionEvent = sessionEventHandler(ctx)
+  onSessionEvent({ id: 's1', header: { origin: 'main', cwd: '' } }, { type: 'turn/start', data: {} })
+  onSessionEvent(
+    { id: 's1', header: { origin: 'main', cwd: '' } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'forked' } } },
+  )
+  await delay(300)
+  await expectFileAbsent(file)
+})
+
+test('host: user-questions and approval handlers dispatch and return next()', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'event-hooks-'))
+  const questionFile = join(dir, 'question.json')
+  const approvalFile = join(dir, 'approval.json')
+  const envFile = join(dir, 'env.txt')
+  const ctx = fakeCtx()
+  createRuntime(ctx, {
+    hooks: [
+      { name: 'echo-question', events: ['needs-input'], runtime: 'shell', script: `cat > '${questionFile}'` },
+      { name: 'echo-approval', events: ['needs-approval'], runtime: 'shell', script: `cat > '${approvalFile}'` },
+      {
+        name: 'echo-env',
+        events: ['needs-input'],
+        runtime: 'shell',
+        script: `printf '%s\\n%s\\n' "$DSH_EVENT" "$DSH_SUMMARY" > '${envFile}'`,
+      },
+    ],
+  }, { register: true })
+
+  const sentinel = { decision: 'continue', from: 'next' }
+  const questions = ctx.handlers.get('user-questions/request')
+  assert.ok(questions && questions.length === 1)
+  const questionResult = questions[0](
+    { questions: [{ question: 'pick one?' }], agent: { id: 'a1' } },
+    () => sentinel,
+  )
+  assert.equal(questionResult, sentinel, 'needs-input handler must not swallow next()')
+
+  const approvals = ctx.handlers.get('approval/request')
+  assert.ok(approvals && approvals.length === 1)
+  const approvalResult = approvals[0](
+    { toolName: 'bash', reason: 'write outside workspace', agent: { id: 'a1' } },
+    () => sentinel,
+  )
+  assert.equal(approvalResult, sentinel, 'approval handler must not swallow next()')
+
+  await waitForNonEmptyFiles([questionFile, approvalFile, envFile])
+
+  const question = JSON.parse(await readFile(questionFile, 'utf8'))
+  assert.equal(question.event, 'needs-input')
+  assert.equal(question.question, 'pick one?')
+  assert.equal(question.sessionId, 'a1')
+  assert.equal(question.summary, 'pick one?', 'summary carries the question text')
+
+  const approval = JSON.parse(await readFile(approvalFile, 'utf8'))
+  assert.equal(approval.event, 'needs-approval')
+  assert.equal(approval.tool, 'bash')
+  assert.equal(approval.reason, 'write outside workspace')
+  assert.equal(approval.summary, 'bash · write outside workspace')
+
+  const envLines = (await readFile(envFile, 'utf8')).split('\n')
+  assert.equal(envLines[0], 'needs-input', 'DSH_EVENT must be populated')
+  assert.equal(envLines[1], 'pick one?', 'DSH_SUMMARY must carry the event summary')
+})
+
+test('host: subagent turns are skipped by default and run with includeSubagents', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'event-hooks-'))
+  const file = join(dir, 'sub.json')
+  const hooks = [{ name: 'echo', events: ['turn-complete'], runtime: 'shell', script: `cat > '${file}'` }]
+
+  const ctx = fakeCtx()
+  createRuntime(ctx, { hooks }, { register: true })
+  sessionEventHandler(ctx)(
+    { id: 's1', header: { origin: 'subagent', cwd: '' } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  )
+  await delay(300)
+  await expectFileAbsent(file)
+
+  const ctx2 = fakeCtx()
+  createRuntime(ctx2, { hooks, includeSubagents: true }, { register: true })
+  sessionEventHandler(ctx2)(
+    { id: 's1', header: { origin: 'subagent', cwd: '' } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  )
+  await waitForNonEmptyFiles([file])
+})
+
+test('host: the ring buffer records completed hook runs with version bumps', async () => {
+  const ctx = fakeCtx()
+  const runtime = createRuntime(ctx, {
+    hooks: [
+      { name: 'ok-hook', events: ['turn-complete'], runtime: 'shell', script: 'echo hello' },
+      { name: 'chatty-hook', events: ['turn-error'], runtime: 'shell', script: 'printf "x%.0s" $(seq 1 400)' },
+      { name: 'failing-hook', events: ['turn-blocked'], runtime: 'shell', script: 'echo boom >&2; exit 3' },
+    ],
+  })
+
+  assert.equal(runtime.recentVersion, 0)
+  assert.deepEqual(runtime.recent(), [])
+
+  runtime.fire('turn-complete', { event: 'turn-complete' })
+  runtime.fire('turn-error', { event: 'turn-error' })
+  runtime.fire('turn-blocked', { event: 'turn-blocked' })
+
+  await waitFor(() => runtime.recentVersion === 3, 'three hook runs to be recorded')
+
+  // Completion order is not event order (the hooks race), so look entries up
+  // by hook name instead of assuming a sequence.
+  const byHook = name => {
+    const entry = runtime.recent().find(item => item.hook === name)
+    assert.ok(entry, `missing ring entry for ${name}`)
+    return entry
+  }
+
+  assert.equal(runtime.recent().length, 3)
+  const ok = byHook('ok-hook')
+  const chatty = byHook('chatty-hook')
+  const failing = byHook('failing-hook')
+  assert.ok(Number.isInteger(ok.id))
+  assert.equal(ok.hook, 'ok-hook')
+  assert.equal(ok.runtime, 'shell')
+  assert.equal(ok.event, 'turn-complete')
+  assert.equal(ok.ok, true)
+  assert.equal(ok.code, 0)
+  assert.equal(ok.signal, null)
+  assert.equal(ok.timedOut, false)
+  assert.ok(ok.durationMs >= 0)
+  assert.ok(!Number.isNaN(Date.parse(ok.time)), 'entry time must be an ISO timestamp')
+  assert.equal(ok.stdoutTail, 'hello\n')
+  assert.equal(ok.stderrTail, '')
+
+  assert.equal(chatty.ok, true)
+  assert.equal(chatty.stdoutTail, 'x'.repeat(300), 'stdout tail must be clipped to 300 chars')
+
+  assert.equal(failing.ok, false)
+  assert.equal(failing.code, 3)
+  assert.match(failing.stderrTail, /boom/)
+  assert.ok(
+    ctx.logs.warn.some(message => message.includes('failing-hook')),
+    'a non-zero exit must be logged',
+  )
+
+  // recent() hands out a copy; the internal buffer keeps its state.
+  const snapshot = runtime.recent()
+  snapshot.push({ junk: true })
+  assert.equal(runtime.recent().length, 3)
+
+  // The version keeps climbing with every recorded run.
+  runtime.fire('turn-complete', { event: 'turn-complete' })
+  await waitFor(() => runtime.recentVersion === 4, 'the fourth run to bump the version')
+  assert.equal(runtime.recent().length, 4)
+})
+
+test('host: the ring buffer caps at the most recent 50 runs', async () => {
+  const ctx = fakeCtx()
+  const runtime = createRuntime(ctx, {
+    hooks: [{ name: 'fast', events: ['turn-complete'], runtime: 'shell', script: 'true' }],
+  })
+  // Fire sequentially (waiting for each run to settle) so completion order
+  // equals fire order and the surviving ids are deterministic.
+  for (let i = 0; i < 55; i += 1) {
+    runtime.fire('turn-complete', { event: 'turn-complete', turn: i })
+    await waitFor(() => runtime.recentVersion === i + 1, `run #${i + 1} to complete`, 30_000)
+  }
+  const recent = runtime.recent()
+  assert.equal(recent.length, 50, 'the buffer must hold at most 50 entries')
+  assert.equal(recent[0].id, 6, 'the oldest kept entry is run #6')
+  assert.equal(recent[49].id, 55)
+})
+
+test('host: a spawn failure is logged and recorded as a failed run', async () => {
+  const ctx = fakeCtx()
+  const runtime = createRuntime(ctx, {
+    interpreters: { shell: '/nonexistent/shell' },
+    hooks: [{ name: 'broken-hook', events: ['turn-complete'], runtime: 'shell', script: 'true' }],
+  })
+  runtime.fire('turn-complete', { event: 'turn-complete' })
+  await waitFor(() => runtime.recentVersion === 1, 'the failed run to be recorded')
+  const [entry] = runtime.recent()
+  assert.equal(entry.hook, 'broken-hook')
+  assert.equal(entry.ok, false)
+  assert.equal(entry.code, null)
+  assert.equal(entry.signal, null)
+  assert.equal(entry.timedOut, false)
+  assert.equal(entry.stdoutTail, '')
+  assert.match(entry.stderrTail, /ENOENT/)
+  assert.ok(ctx.logs.error.some(message => message.includes('broken-hook')))
+})
+
+test('host: disabled config registers no handlers and records nothing', () => {
+  const ctx = fakeCtx()
+  const returned = apply(ctx, { enabled: false })
   assert.equal(returned, undefined)
   assert.equal(ctx.handlers.size, 0)
-  assert.equal(ctx.cleanups.length, 0)
 
-  const runtime = createRuntime(ctx, { enabled: false, push: { host: '127.0.0.1', port: 0 } })
-  assert.equal(runtime.push, undefined)
-  assert.equal(runtime.dispose(), undefined)
+  const runtime = createRuntime(ctx, { enabled: false })
+  runtime.fire('turn-complete', { event: 'turn-complete' })
+  assert.equal(runtime.recentVersion, 0)
+  assert.deepEqual(runtime.recent(), [])
 })
 
-test('regression: apply returns undefined and still wires the full lifecycle', async () => {
+test('regression: apply returns undefined and registers all three handlers', () => {
   // cordis 4.2 (vendor/cordis/src/fiber.ts, Fiber._execute) validates the
   // plugin callback's return value as an Effect: undefined/null is allowed,
   // a disposer or an iterable of disposers is allowed, and any other value —
-  // including a plain object like the old runtime handle — throws
+  // including a plain object like the runtime handle — throws
   // TypeError('Invalid effect') and leaves the plugin fiber FAILED.
   const ctx = fakeCtx()
-  let port
-  try {
-    const returned = apply(ctx, baseConfig())
-    assert.equal(returned, undefined, 'apply must not return the runtime object')
+  const returned = apply(ctx, {})
+  assert.equal(returned, undefined, 'apply must not return the runtime object')
+  assert.equal(ctx.handlers.get('session/event')?.length, 1)
+  assert.equal(ctx.handlers.get('user-questions/request')?.length, 1)
+  assert.equal(ctx.handlers.get('approval/request')?.length, 1)
+  // No lifecycle effect is registered anymore: with the push server gone
+  // there is nothing to start or stop, and cordis drops ctx.on handlers when
+  // the plugin fiber is disposed.
+})
 
-    // All three event handlers registered.
-    assert.equal(ctx.handlers.get('session/event')?.length, 1)
-    assert.equal(ctx.handlers.get('user-questions/request')?.length, 1)
-    assert.equal(ctx.handlers.get('approval/request')?.length, 1)
+test('apply: the panel routes register on webServer when the service exists', () => {
+  const ctx = fakeCtx()
+  apply(ctx, { hooks: [{ name: 'x', events: ['turn-complete'], script: 'true' }] })
 
-    // The cleanup effect registered, and running it started the push server
-    // (PushServer logs once the OS-assigned port is listening).
-    assert.equal(ctx.cleanups.length, 1)
-    await waitFor(
-      () => ctx.logs.info.some(message => message.includes('push server listening')),
-      'the apply effect to start the push server',
-    )
-    const listening = ctx.logs.info.find(message => message.includes('push server listening'))
-    const match = listening.match(/:(\d+)\//)
-    assert.ok(match, `listening log must carry the bound port: ${listening}`)
-    port = Number(match[1])
-  } finally {
-    // The disposer tears the runtime down without throwing — and runs even
-    // when an assertion above failed, so the server never outlives the test.
-    for (const fn of ctx.cleanups) await fn?.()
-    if (port !== undefined) await expectPortFreed(port)
+  const routes = []
+  const cleanups = []
+  const webCtx = {
+    webServer: {
+      register(route) {
+        routes.push(route)
+        return () => {}
+      },
+    },
+    effect(fn, label) {
+      assert.equal(typeof label, 'string')
+      const dispose = fn()
+      cleanups.push(dispose)
+      return dispose
+    },
   }
+  driveInject(ctx, 'webServer', webCtx)
+
+  assert.equal(routes.length, 1, 'exactly one route must be registered')
+  const [route] = routes
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, UI_ROUTE_PATH)
+  assert.equal(route.auth, 'required')
+  assert.equal(typeof route.handler, 'function')
+  assert.equal(cleanups.length, 1, 'the registration must be owned by an effect')
 })

@@ -13,13 +13,19 @@ const defaults = {
 }
 
 const options = { resolveFile: file => file }
-const detail = { event: 'turn-complete', sessionId: 's1', turn: 3, sessionCwd: '/tmp/project' }
+const detail = {
+  event: 'turn-complete',
+  sessionId: 's1',
+  turn: 3,
+  sessionCwd: '/tmp/project',
+  summary: 'turn finished cleanly',
+}
 
 test('shell hook receives the payload on stdin and DSH_* env vars', async () => {
   const hook = {
     name: 'shell',
     runtime: 'shell',
-    script: 'echo "$DSH_EVENT|$DSH_TURN|$TEST_ENV"; cat',
+    script: 'echo "$DSH_EVENT|$DSH_TURN|$TEST_ENV|$DSH_SUMMARY"; cat',
     args: [],
     env: { LOCAL_ENV: 'local' },
     cwd: '',
@@ -29,7 +35,7 @@ test('shell hook receives the payload on stdin and DSH_* env vars', async () => 
   }
   const result = await runHook(hook, detail, defaults, options)
   assert.equal(result.code, 0, result.stderr)
-  assert.match(result.stdout, /^turn-complete\|3\|from-config/)
+  assert.match(result.stdout, /^turn-complete\|3\|from-config\|turn finished cleanly/)
   assert.match(result.stdout, /"sessionId": "s1"/)
 })
 

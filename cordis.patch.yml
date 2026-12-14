@@ -1,8 +1,9 @@
-# Event hooks: run Python or shell when a DSH event happens, and push to the
-# phone through the ColorOS notification hook WebSocket channel.
+# Event hooks: run Python or shell code when a DSH event happens.
 #
-# The plugin ships working defaults (push server on 0.0.0.0:18765, pushes for
-# turn-complete / needs-input / needs-approval). Override any field below.
+# The plugin ships no push channel of its own (removed in 0.2.0): phone
+# delivery is yours to wire up. The hook example below calls YOUR OWN
+# notification service — e.g. the standalone event-hooks-studio relay you
+# run yourself; the plugin neither provides nor starts it.
 - insert:
     - id: event-hooks
       name: dsh-event-hooks
@@ -11,32 +12,28 @@
         interpreters:
           python: /usr/bin/python3
           shell: /bin/bash
-        push:
-          enabled: true
-          host: 0.0.0.0
-          port: 18765
-          path: /ws
-          token: ''
-        notify:
-          enabled: true
-          events:
-            - turn-complete
-            - needs-input
-            - needs-approval
+        # Address of YOUR user-side notification service (for example the
+        # standalone event-hooks-studio relay). URL only — the plugin never
+        # pushes by itself. The in-DSH panel (Settings → Event hooks) health-
+        # checks this address, quotes it in hook examples, and its "Send test
+        # notification" button delivers one message through it.
+        service:
+          url: http://127.0.0.1:18765
         hooks: []
         # To add a custom hook, REPLACE the `hooks: []` line above with the
         # full block below (strip the leading '# ' from every line). Do not
         # uncomment only the list items — `hooks: []` would still be present
         # and the YAML would be invalid.
         # hooks:
-        #   - name: log-turns
-        #     events: [turn-complete, turn-error]
-        #     runtime: python
-        #     timeoutMs: 10000
-        #     env:
-        #       DSH_LOG_FILE: /tmp/dsh-turns.log
+        #   # User-side notification: calls a relay you run yourself (this
+        #   # example targets an event-hooks-studio service on port 18765).
+        #   # That service is NOT part of this plugin; without it this hook
+        #   # simply fails and is logged.
+        #   - name: phone-notify
+        #     events: [turn-complete, needs-input]
+        #     runtime: shell
+        #     timeoutMs: 5000
         #     script: |
-        #       import json, os, sys
-        #       payload = json.load(sys.stdin)
-        #       with open(os.environ["DSH_LOG_FILE"], "a", encoding="utf-8") as fh:
-        #         fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        #       curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
+        #         -H 'Content-Type: application/json' \
+        #         -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
