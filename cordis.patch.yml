@@ -1,9 +1,10 @@
 # Event hooks: run Python or shell code when a DSH event happens.
 #
-# The plugin ships no push channel of its own (removed in 0.2.0): phone
-# delivery is yours to wire up. The hook example below calls YOUR OWN
-# notification service — e.g. the standalone event-hooks-studio relay you
-# run yourself; the plugin neither provides nor starts it.
+# Hooks are your own code: every event can run any number of scripts (the
+# event payload arrives on stdin plus DSH_* environment variables). Whatever
+# a hook talks to — an endpoint, a service, a log file — is yours; the
+# plugin only runs the script when an event fires. Add yours under `hooks:`
+# below.
 - insert:
     - id: event-hooks
       name: dsh-event-hooks
@@ -12,24 +13,16 @@
         interpreters:
           python: /usr/bin/python3
           shell: /bin/bash
-        # Address of YOUR user-side notification service (for example the
-        # standalone event-hooks-studio relay). URL only — the plugin never
-        # pushes by itself. The in-DSH panel (Settings → Event hooks) health-
-        # checks this address, quotes it in hook examples, and its "Send test
-        # notification" button delivers one message through it.
-        service:
-          url: http://127.0.0.1:18765
         hooks: []
-        # To add a custom hook, REPLACE the `hooks: []` line above with the
-        # full block below (strip the leading '# ' from every line). Do not
-        # uncomment only the list items — `hooks: []` would still be present
-        # and the YAML would be invalid.
+        # To add hooks, REPLACE the `hooks: []` line above with the block
+        # below (strip the leading '# ' from every line). Do not uncomment
+        # only the list items — `hooks: []` would still be present and the
+        # YAML would be invalid.
         # hooks:
-        #   # User-side notification: calls a relay you run yourself (this
-        #   # example targets an event-hooks-studio service on port 18765).
-        #   # That service is NOT part of this plugin; without it this hook
-        #   # simply fails and is logged.
-        #   - name: phone-notify
+        #   # User-side example: forward the event to your own local
+        #   # endpoint — a service you run yourself. The plugin does not
+        #   # provide, start, or know about that endpoint.
+        #   - name: forward-event
         #     events: [turn-complete, needs-input]
         #     runtime: shell
         #     timeoutMs: 5000
@@ -37,3 +30,13 @@
         #       curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
         #         -H 'Content-Type: application/json' \
         #         -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
+        #   # Generic example: pure local work, no network involved.
+        #   - name: log-turns
+        #     events: [turn-complete]
+        #     runtime: python
+        #     timeoutMs: 5000
+        #     script: |
+        #       import json, sys
+        #       payload = json.load(sys.stdin)
+        #       with open('/tmp/dsh-hooks.log', 'a', encoding='utf-8') as fh:
+        #           fh.write(json.dumps(payload, ensure_ascii=False) + '\n')

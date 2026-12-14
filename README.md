@@ -3,9 +3,10 @@
 A DeepSeek Harness bundle that runs Python or shell code when DSH events
 happen (`turn-complete`, `turn-error`, `turn-aborted`, `turn-max-tokens`,
 `turn-blocked`, `needs-input`, `needs-approval`). The plugin is a pure host
-event-hook engine: it ships no delivery channel of its own. Its only network
-surface is an owner-only JSON route set (`/plugin/event-hooks`) that backs the
-built-in Settings panel — see [In-DSH UI](#in-dsh-ui).
+event-hook engine: it listens for DSH events and runs the code you configure.
+Its only network surface is an owner-only JSON route set
+(`/plugin/event-hooks`) that backs the built-in Settings panel — see
+[In-DSH UI](#in-dsh-ui).
 
 ## In-DSH UI
 
@@ -13,32 +14,18 @@ The plugin renders a panel inside the DSH Web GUI — no separate web page:
 
 - **Settings → Event hooks** (sidebar entry, also visible on the plugin's
   page in the Plugins panel).
-- The panel shows the configured hooks (events, runtime, timeout, script
-  preview), a **Run test** button per hook, the recent-run timeline (last 50,
-  from the in-memory ring buffer), the event dictionary, and a phone
-  notification section wired to your user service.
-- **Service URL** (`service.url` config, default `http://127.0.0.1:18765`):
-  the address of your own notification service (for example the standalone
-  `event-hooks-studio` relay). The panel health-checks it (ONLINE/OFFLINE +
-  latency), quotes it in a copyable example hook, and **Send test
-  notification** delivers one real message through it. The plugin never
-  pushes by itself — delivery stays your service's job.
+- The panel shows: a lightweight status chip (listening · N hooks), an
+  overview KPI grid (hook count, covered events, recent runs, success rate),
+  a signal diagram (seven events → HOOKS → EXECUTOR, the EXECUTOR node shows
+  the configured interpreters and the last-run verdict), the Hooks list with
+  each hook's code visible (first lines by default, expandable) and an inline
+  **Run test** result, an Event → code map (which hooks handle which event,
+  with the script's first line), the recent-run timeline (last 50, from the
+  in-memory ring buffer), the event dictionary, and a Configuration section
+  with copyable hook examples.
 - All panel data flows over owner-only routes (`peer.principal.kind ===
   'owner'`, otherwise 403); the browser calls them same-origin with its
   session cookie.
-
-## Breaking change in 0.2.0
-
-The built-in phone push channel is gone. Removed: the WebSocket push server,
-the ColorOS delivery path, the Signal Desk web console (`ui/`, served at port
-18765) and the `push` / `notify` config keys.
-Phone notifications are now a user-side concern — configure a hook that runs
-whatever delivery command you like (see [User-side
-notifications](#user-side-notifications)). The `DSH_TITLE` / `DSH_BODY`
-environment variables are gone too; `DSH_SUMMARY` replaces them with the
-event's own data — the plugin has no notification copy. The console and the
-relay live on in the standalone `event-hooks-studio` service, which you run
-yourself; this plugin neither provides nor starts it.
 
 ## Files
 
@@ -49,7 +36,7 @@ yourself; this plugin neither provides nor starts it.
 - `lib/config.js` — normalization and loud validation of the plugin config.
 - `lib/text.js` — small text helpers.
 - `lib/ui-routes.js` — owner-only JSON routes for the panel
-  (`/plugin/event-hooks`: status / test / notify).
+  (`/plugin/event-hooks`: status / test).
 - `test/` — `node --test` suite: `config.test.mjs`, `executor.test.mjs`,
   `host.test.mjs`, `text.test.mjs`, `ui-routes.test.mjs`, `client.test.mjs`.
 
@@ -67,46 +54,41 @@ node --test test/
 
 ## QA evidence
 
-Independent blind jury review of the in-DSH Settings panel (evidence-only,
-fresh critic, no code access): **8.06/10** — Design 8.0 / Usability 8.2 /
-Creativity 8.0 / Content 8.0. Full scorecard with per-criterion evidence:
-[`docs/qa/scorecard.md`](docs/qa/scorecard.md).
+Independent blind jury review of the built-in Settings panel (evidence-only,
+fresh critic, no code access): **8.0/10** — Design 8.0 / Usability 8.0 /
+Creativity 8.0 / Content 8.0, PASS. Full scorecard with per-criterion
+evidence: [`docs/qa/scorecard.md`](docs/qa/scorecard.md).
 
-The old "Studio" (Signal Desk console + push relay, previously scored 8.0 /
-9.25 while it lived inside this plugin) is no longer part of the plugin — it
-was split out into the standalone
-[`event-hooks-studio`](https://github.com/WinterSold1er/event-hooks-studio)
-repository, a user-side service you run yourself.
+## Hook examples (your code)
 
-## User-side notifications
+Hooks are code you configure — the plugin only runs them when an event
+fires. The examples below are user-side examples: whatever an endpoint,
+service, or delivery setup a hook talks to is yours, the plugin neither
+ships nor knows about it.
 
-The plugin delivers nothing anywhere. Every event can run any number of
-hooks, so any delivery you want is one hook away:
+- Forward an event to your own local endpoint (a service you run yourself;
+  the plugin does not provide or start it):
 
-- A shell hook calling your own relay service — for example the standalone
-  `event-hooks-studio` service you run yourself (that is **your** service,
-  not part of this plugin; the plugin does not ship or start it):
-
-  ```bash
-  curl -X POST http://127.0.0.1:18765/send \
-    -H 'Content-Type: application/json' \
-    -d '{"title":"DSH 会话完成","content":"..."}'
+  ```yaml
+  hooks:
+    - name: forward-event
+      events: [turn-complete, needs-input]
+      runtime: shell
+      timeoutMs: 5000
+      script: |
+        curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
+          -H 'Content-Type: application/json' \
+          -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
   ```
 
-- A Python hook calling your own API:
+- A generic hook with no network involved (append one line per event):
 
   ```python
-  import json, sys, urllib.request
+  import json, sys
   payload = json.load(sys.stdin)
-  req = urllib.request.Request(
-      "https://your-relay.example/notify",
-      data=json.dumps({"title": "DSH", "content": payload.get("summary", "")}).encode(),
-      headers={"Content-Type": "application/json"},
-  )
-  urllib.request.urlopen(req, timeout=5)
+  with open('/tmp/dsh-hooks.log', 'a', encoding='utf-8') as fh:
+      fh.write(json.dumps(payload, ensure_ascii=False) + '\n')
   ```
-
-- `ssh phone 'cmd notification post ...'` — your own phone solution.
 
 ### What hooks receive
 
@@ -114,9 +96,7 @@ The event payload arrives as JSON on stdin and is mirrored into `DSH_*`
 environment variables: `DSH_EVENT`, `DSH_SESSION_ID`, `DSH_SESSION_CWD`,
 `DSH_TURN`, `DSH_REASON`, `DSH_SUMMARY`, `DSH_TIME`, and `DSH_PAYLOAD` for
 small payloads. `DSH_SUMMARY` carries the event's own one-line data (the
-error message, the question text, the tool and reason) — with the push
-channel removed there is no built-in notification copy, and the old
-`DSH_TITLE` / `DSH_BODY` variables are gone.
+error message, the question text, the tool and reason).
 
 ## Recent runs (backing the in-DSH panel)
 

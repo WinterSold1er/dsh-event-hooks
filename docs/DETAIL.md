@@ -1,9 +1,9 @@
 # Event hooks
 
-Runs your Python or shell code when a DSH event happens. The plugin exposes
-no public network surface: delivery — phone push, logs, anything else — is
-whatever your hooks do. The one exception is the owner-only JSON route set
-behind the built-in Settings panel (see [In-DSH UI](#in-dsh-ui)).
+Runs your Python or shell code when a DSH event happens. The plugin is a pure
+event-hook engine: it listens for DSH events and runs the code you configure.
+The only network surface is the owner-only JSON route set behind the built-in
+Settings panel (see [In-DSH UI](#in-dsh-ui)).
 
 ## In-DSH UI
 
@@ -12,23 +12,22 @@ loader) that renders an instrument panel inside the DSH Web GUI:
 
 - **Where**: Settings → **Event hooks** (left-hand navigation), and the
   plugin's page in the Plugins panel shows the same entry.
-- **What it shows**: configured hooks with event chips, runtime, timeout and
-  a collapsible script preview; the recent-run timeline (last 50 runs from
-  the in-memory ring buffer, expandable output tails); the seven-event
-  dictionary; and a phone-notification section.
+- **What it shows**: a lightweight status chip (listening · N hooks); an
+  overview KPI grid (hook count, covered events, recent runs, success rate);
+  a signal diagram — seven events fan into the HOOKS node, one link carries
+  the trunk to the EXECUTOR node, which shows the configured interpreters
+  (python / shell) and the last-run verdict (idle when nothing has run); the
+  Hooks list, where every hook shows its events, runtime, timeout, enabled
+  state and its code (monospace, first lines by default, expandable with
+  "View full code") plus an inline **Run test**; an Event → code map (every
+  event with the hooks that handle it and the script's first line, or
+  "not configured"); the recent-run timeline (last 50 runs from the
+  in-memory ring buffer, expandable output tails); the seven-event
+  dictionary; and a Configuration section with copyable hook examples.
 - **Run test** (per hook): `POST /plugin/event-hooks/test` runs that hook
   against a sample payload on the host, records the run in the ring buffer
   (event `test`) and shows ok/exit code/duration inline. The button is
   disabled while the request is in flight.
-- **Phone notification**: delivery is not built in — it is your user
-  service's job. `service.url` (default `http://127.0.0.1:18765`) points at
-  your service (for example the standalone `event-hooks-studio` relay). The
-  panel health-checks it every 10 seconds (ONLINE/OFFLINE + latency, click
-  to retry), shows a copyable example hook that curls `{{service.url}}/send`,
-  and **Send test notification** posts one message through
-  `POST /plugin/event-hooks/notify` → `{{service.url}}/send`. If the service
-  is down the panel says so; nothing crashes and the plugin never pushes on
-  its own.
 - **Security**: every route is registered with `auth: 'required'` and the
   handler re-checks `peer.principal.kind === 'owner'` (403 otherwise). The
   browser calls them same-origin; no token leaves the machine. Request
@@ -41,18 +40,6 @@ The bundle validates `config` with a built-in Standard Schema validator (zero
 runtime dependencies), so an invalid value fails loudly at load time instead
 of being silently ignored.
 
-### service.url
-
-```yaml
-service:
-  url: http://127.0.0.1:18765
-```
-
-The address of your user-side notification service. URL only — the plugin
-contains no push logic. The in-DSH panel uses it for the health pill, the
-example hook snippet and the test-notification button; hooks that want to
-deliver should call it themselves (or any other endpoint you like).
-
 The DSH Settings UI only renders forms for native Schemastery Config schemas.
 This plugin's Config is a Standard Schema instead, so `cordis_inspect` →
 `Config.listConfigs` reports it as `unsupported` and **no Settings form is
@@ -64,6 +51,9 @@ the plugin wants zero runtime dependencies and therefore does not use
 schemastery; configuration is validated with Standard Schema instead. Runtime
 validation, defaults, and behavior are unaffected — only the Settings form
 rendering is.
+
+Hooks are declared under `hooks:` — see the Examples section below and the
+annotated block in `cordis.patch.yml`.
 
 ## Events
 
@@ -87,18 +77,18 @@ with `hook`/`disposed`, so a subscription to `turn-aborted` should filter on
 Every hook declares its own `events` list (per-hook default:
 `turn-complete`); hooks may subscribe to all seven events.
 
-## User-side notifications
+## Hook examples (your code)
 
-Phone push is no longer built in: the `push` / `notify` config keys and the
-WebSocket server were removed in 0.2.0, and `DSH_TITLE` / `DSH_BODY` no
-longer carry notification copy. Whatever delivery you want is a hook — call
-your own relay, your own API, or ssh into your own phone setup. The example
-below calls a user-run relay service; that service is **not** part of this
-plugin:
+Whatever a hook talks to — an endpoint, a service, a delivery setup — is
+code and infrastructure you configure yourself; the plugin only runs the
+script when an event fires and neither ships nor knows about the endpoint.
+The examples below are user-side examples:
 
 ```yaml
 hooks:
-  - name: phone-notify
+  # User-side example: forward the event to your own local endpoint — a
+  # service you run yourself. The plugin does not provide or start it.
+  - name: forward-event
     events: [turn-complete, needs-input]
     runtime: shell
     timeoutMs: 5000
@@ -106,21 +96,8 @@ hooks:
       curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
         -H 'Content-Type: application/json' \
         -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
-```
 
-## Custom hooks
-
-Each hook runs one child process. The event payload arrives as JSON on stdin,
-and the same values are mirrored into environment variables:
-`DSH_EVENT`, `DSH_SESSION_ID`, `DSH_SESSION_CWD`, `DSH_TURN`, `DSH_REASON`,
-`DSH_SUMMARY`, `DSH_TIME`, and `DSH_PAYLOAD` for small payloads.
-`DSH_SUMMARY` carries the event's own one-line data (the error message for
-`turn-error`, the question text for `needs-input`, the tool and reason for
-`needs-approval`, empty otherwise); the old `DSH_TITLE` / `DSH_BODY`
-notification-copy variables were removed in 0.2.0.
-
-```yaml
-hooks:
+  # Generic example: pure local work, no network involved.
   - name: log-turns
     events: [turn-complete, turn-error]
     runtime: python
@@ -132,7 +109,20 @@ hooks:
       payload = json.load(sys.stdin)
       with open(os.environ["DSH_LOG_FILE"], "a", encoding="utf-8") as fh:
           fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+```
 
+## Custom hooks
+
+Each hook runs one child process. The event payload arrives as JSON on stdin,
+and the same values are mirrored into environment variables:
+`DSH_EVENT`, `DSH_SESSION_ID`, `DSH_SESSION_CWD`, `DSH_TURN`, `DSH_REASON`,
+`DSH_SUMMARY`, `DSH_TIME`, and `DSH_PAYLOAD` for small payloads.
+`DSH_SUMMARY` carries the event's own one-line data (the error message for
+`turn-error`, the question text for `needs-input`, the tool and reason for
+`needs-approval`, empty otherwise).
+
+```yaml
+hooks:
   - name: git-pull-on-complete
     events: [turn-complete]
     runtime: shell

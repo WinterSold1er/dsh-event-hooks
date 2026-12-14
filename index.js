@@ -11,13 +11,12 @@
  *   needs-approval    an approval prompt is waiting for you
  *
  * Every event can run any number of configured scripts (payload on stdin plus
- * DSH_* environment variables). Phone delivery and every other side effect
- * live in the hooks the user configures. The plugin's only network surface is
- * an owner-only JSON route set (`/plugin/event-hooks`, see lib/ui-routes.js)
- * that backs the in-DSH settings panel: status, a manual hook test run, and a
- * test notification delivered through the user's own `service.url`. The
- * in-memory ring buffer of recent hook runs (runtime.recent() /
- * runtime.recentVersion) is that panel's data source.
+ * DSH_* environment variables); every side effect lives in the hooks the user
+ * configures. The plugin's only network surface is an owner-only JSON route
+ * set (`/plugin/event-hooks`, see lib/ui-routes.js) that backs the in-DSH
+ * settings panel: status and a manual hook test run. The in-memory ring
+ * buffer of recent hook runs (runtime.recent() / runtime.recentVersion) is
+ * that panel's data source.
  */
 
 import { readFileSync } from 'node:fs'
@@ -250,13 +249,12 @@ export function createRuntime(ctx, rawConfig, options = {}) {
 
 /**
  * Wire the three event handlers for an already-built runtime. Cordis removes
- * ctx.on handlers when the plugin fiber is disposed, and with the push server
- * gone there is no resource to start or stop, so no lifecycle effect is
- * needed.
+ * ctx.on handlers when the plugin fiber is disposed, and there is no resource
+ * to start or stop, so no lifecycle effect is needed.
  *
  * The `summary` field each payload carries is the event's own one-line data
  * (error message, question text, tool + reason) — mirrored into DSH_SUMMARY
- * for hooks. The plugin ships no notification copy of its own.
+ * for hooks.
  *
  * @param {{ logger?: object, on: Function }} ctx
  * @param {ReturnType<typeof createRuntime>} runtime
@@ -341,9 +339,9 @@ function registerLifecycle(ctx, runtime) {
  * plugin fiber FAILED. `undefined` is the legal "no disposer" return.
  *
  * Besides the event handlers, apply registers the owner-only JSON routes
- * backing the in-DSH settings panel (`/plugin/event-hooks`). The webServer
- * service is injected so the panel half degrades gracefully in profiles
- * without a web host: `ctx.inject` simply never fires there.
+ * backing the in-DSH settings panel (`/plugin/event-hooks`). The web server
+ * is injected via ctx.inject so the panel half degrades gracefully in
+ * profiles without a web host: `ctx.inject` simply never fires there.
  */
 export function apply(ctx, rawConfig) {
   const runtime = createRuntime(ctx, rawConfig, { register: true })

@@ -121,6 +121,17 @@ test('client: apply registers the settings section, its icon, dictionaries and s
   assert.deepEqual(Object.keys(dicts).sort(), ['en', 'zh'])
   assert.deepEqual(Object.keys(dicts.en).sort(), Object.keys(dicts.zh).sort(), 'en/zh key parity')
   assert.ok(Object.keys(dicts.en).length >= 40, 'the panel needs a full dictionary')
+  // The plugin is a pure hook engine: no dictionary key may reference the
+  // old built-in machinery (phone / service / notification wording).
+  const banned = /phone|service|notif|delivered|latency|online|offline/i
+  for (const key of Object.keys(dicts.en)) {
+    assert.ok(!banned.test(key), `dictionary key "${key}" must not reference removed machinery`)
+  }
+  // The code-first requirements need these keys in both languages.
+  for (const key of ['viewFullCode', 'collapseCode', 'eventCodeMapHeading', 'noHookForEvent', 'listening', 'configHeading']) {
+    assert.equal(typeof dicts.en[key], 'string', `missing en key ${key}`)
+    assert.equal(typeof dicts.zh[key], 'string', `missing zh key ${key}`)
+  }
   for (const event of [
     'turn-complete', 'turn-error', 'turn-aborted', 'turn-max-tokens',
     'turn-blocked', 'needs-input', 'needs-approval',

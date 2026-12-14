@@ -5,8 +5,7 @@
  * name). React comes from the browser module table; no Harness Client package
  * is required — every control below is written inline and styled with host
  * theme tokens (--dsw-alias-*). All data comes from the plugin's owner-only
- * JSON routes under /plugin/event-hooks; the user notification service is
- * never called from the browser directly.
+ * JSON routes under /plugin/event-hooks.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-event-hooks',
@@ -18,7 +17,6 @@ window.__ModuleLoader__.load({
     const NS = 'eventHooks'
     const API = '/plugin/event-hooks'
     const STYLE_ID = 'dsh-event-hooks-styles'
-    const DEFAULT_SERVICE_URL = 'http://127.0.0.1:18765'
 
     const EVENT_NAMES = [
       'turn-complete',
@@ -32,10 +30,10 @@ window.__ModuleLoader__.load({
 
     // Signal-map geometry in SVG user units. One semantic model, two
     // layouts: SIG is the desktop horizontal map (seven event rows fan into
-    // a junction at x=140, a trunk runs through the HOOKS node, one link
-    // reaches the PHONE node); SIGV is the ≤480px vertical compact map —
+    // a junction at x=194, a trunk runs through the HOOKS node, one link
+    // reaches the EXECUTOR node); SIGV is the ≤480px vertical compact map —
     // the same seven ticks fan downward into a junction, then HOOKS and
-    // PHONE stack vertically so nothing ever clips on a phone screen.
+    // EXECUTOR stack vertically so nothing ever clips on a mobile screen.
     const SIG = {
       rows: [12, 27, 42, 57, 72, 87, 102],
       midY: 57,
@@ -47,9 +45,12 @@ window.__ModuleLoader__.load({
       lineX: 166,
       junctionX: 194,
       hooks: { x: 224, y: 37, w: 100, h: 40 },
-      phone: { x: 430, y: 37, w: 100, h: 40 },
+      executor: { x: 424, y: 33, w: 112, h: 48 },
       capDy: 15.5,
       countDy: 32,
+      execCapDy: 14,
+      execLine2Dy: 29,
+      execLine3Dy: 41,
     }
     const SIGV = {
       rows: [10, 30, 50, 70, 90, 110, 130],
@@ -59,10 +60,13 @@ window.__ModuleLoader__.load({
       junctionX: 170,
       junctionY: 150,
       hooks: { x: 120, y: 162, w: 100, h: 34 },
-      phone: { x: 120, y: 206, w: 100, h: 34 },
+      executor: { x: 120, y: 204, w: 100, h: 44 },
       capDy: 14,
       countDy: 29,
-      endY: 240,
+      execCapDy: 14,
+      execLine2Dy: 28,
+      execLine3Dy: 39,
+      endY: 248,
     }
 
     // ------------------------------------------------------------------
@@ -72,11 +76,9 @@ window.__ModuleLoader__.load({
       nav: 'Event hooks',
       title: 'Event hooks',
       tagline: 'Python or shell code that runs when DSH events happen.',
-      online: 'ONLINE',
-      offline: 'OFFLINE',
-      latency: '{ms} ms',
-      retry: 'Retry',
+      listening: 'Listening · {n} hooks',
       checking: 'Checking…',
+      retry: 'Retry',
       hooksCount: '{n} hooks',
       overviewLabel: 'Overview',
       runsStat: 'Runs · last {n}',
@@ -88,8 +90,6 @@ window.__ModuleLoader__.load({
       hooksEmpty: 'No hooks configured — add one in cordis.patch.yml.',
       runTest: 'Run test',
       running: 'Running…',
-      showScript: 'Show script',
-      hideScript: 'Hide script',
       disabledTag: 'disabled',
       timeoutLabel: 'timeout {ms} ms',
       resultOk: 'OK',
@@ -101,43 +101,45 @@ window.__ModuleLoader__.load({
       recentHeading: 'Recent runs',
       // The empty state must only point at controls that actually exist on
       // screen: with zero hooks there is no Run test button yet, so the
-      // no-hooks variant points at the example-hook copy entry instead and
-      // never quotes a button that is not rendered.
-      recentEmptyNoHooks: 'Nothing recorded yet. Runs only come from hooks — copy the example hook under Phone notification below into cordis.patch.yml; every fired run and test run will be logged here.',
+      // no-hooks variant points at the copyable configuration examples
+      // instead and never quotes a button that is not rendered.
+      recentEmptyNoHooks: 'Nothing recorded yet. Runs only come from hooks — copy one of the examples under Configuration below into cordis.patch.yml; every fired run and test run will be logged here.',
       recentEmptyWithHooks: 'Nothing recorded yet. Use Run test on a hook in the Hooks list above, or wait for a matching event — runs appear here.',
       showOutput: 'Show output',
       hideOutput: 'Hide output',
       dictionaryHeading: 'Event dictionary',
-      phoneHeading: 'Phone notification',
-      phoneNote: 'Push delivery is not built into the plugin — it is your user service’s job (for example event-hooks-studio). The test button sends one real notification through it.',
-      serviceUrlLabel: 'Service URL',
-      sampleHeading: 'Example hook',
+      configHeading: 'Configuration',
+      configNote: 'Every hook is your own code: the plugin only runs it when an event fires. Hooks are declared under `hooks:` in cordis.patch.yml — copy an example below and adapt it:',
+      viewFullCode: 'View full code',
+      collapseCode: 'Collapse code',
+      eventCodeMapHeading: 'Event → code',
+      noHookForEvent: 'not configured',
+      mapHookCodeHint: 'first line of the hook script',
+      exampleForwardHeading: 'Example · forward an event to your own local endpoint',
+      exampleForwardCode: '# User-side example — your own code, your own local endpoint.\n# The plugin only runs this script when an event fires; it neither\n# ships nor knows anything about the endpoint below.\nhooks:\n  - name: forward-event\n    events: [turn-complete, needs-input]\n    runtime: shell\n    timeoutMs: 5000\n    script: |\n      curl -sS -m 5 -X POST http://127.0.0.1:18765/send \\\n        -H \'Content-Type: application/json\' \\\n        -d "{\\"title\\":\\"DSH ${DSH_EVENT}\\",\\"content\\":\\"${DSH_SUMMARY}\\"}"',
+      exampleLogHeading: 'Example · a generic hook (append a log line)',
+      exampleLogCode: '# Generic example — pure local work, no network involved.\nhooks:\n  - name: log-turns\n    events: [turn-complete]\n    runtime: python\n    timeoutMs: 5000\n    script: |\n      import json, sys\n      payload = json.load(sys.stdin)\n      with open(\'/tmp/dsh-hooks.log\', \'a\', encoding=\'utf-8\') as fh:\n          fh.write(json.dumps(payload, ensure_ascii=False) + \'\\n\')',
       copy: 'Copy',
       copied: 'Copied',
-      sendTest: 'Send test notification',
-      sending: 'Sending…',
-      sentTo: 'Delivered to {n} phone(s).',
-      sentNone: 'Service answered, but no phone is connected.',
-      sendFailed: 'Service unreachable — check that it is running.',
-      serviceUnreachable: 'service unreachable',
       loadFailed: 'Could not load panel data.',
       refresh: 'Refresh',
       interpreterHint: 'Set interpreters.python / interpreters.shell in cordis.patch.yml',
-      statusSummaryLoading: 'Event hooks panel: loading configuration and service status.',
-      statusSummaryHead: 'Event hooks panel: {hooks} hooks configured, covering {events} of {total} event types. Notification service ',
-      statusLatency: ' · {ms} ms latency',
-      statusSummaryRuns: '. {n} runs recorded recently.',
-      signalOnline: 'Signal route: {hooks} hooks configured, covering {events} of {total} event types. Service online, {ms} ms latency.',
-      signalOnlinePlain: 'Signal route: {hooks} hooks configured, covering {events} of {total} event types. Service online.',
-      signalOffline: 'Signal route: {hooks} hooks configured, covering {events} of {total} event types. Service offline.',
+      statusSummaryLoading: 'Event hooks panel: loading configuration.',
+      statusSummaryHead: 'Event hooks panel: {hooks} hooks configured, covering {events} of {total} event types.',
+      statusSummaryRuns: ' {n} runs recorded recently.',
+      // figcaption for the signal map: the one plain-language sentence that
+      // carries the whole diagram for assistive tech.
+      signalCaption: 'Signal route: {hooks} hooks covering {events} of {total} event types. Executors: {runtimes}. Last run: {status}.',
+      lastRunOk: 'ok',
+      lastRunFail: 'failed',
+      lastRunNone: 'none yet',
       evConfigured: '{event} · configured',
       evUnconfigured: '{event} · not configured',
       hooksNodeTitle: 'Hooks node · {n} hooks configured',
-      phoneTitleOnline: 'Phone node · service online · {ms} ms latency',
-      phoneTitleOnlinePlain: 'Phone node · service online',
-      phoneTitleOffline: 'Phone node · service offline',
-      serviceBarOffline: 'Notification service unreachable.',
-      sendOfflineNote: 'The service is offline — start it, then retry.',
+      executorNodeTitle: 'Executor node · {runtimes} · last run {status}',
+      executorIdle: 'idle',
+      execOk: 'ok',
+      execFail: 'failed',
       'ev.turn-complete': 'A turn ended cleanly; the agent is waiting for you.',
       'ev.turn-error': 'A turn ended with an error.',
       'ev.turn-aborted': 'A turn was cancelled (payload carries cancelKind).',
@@ -152,11 +154,9 @@ window.__ModuleLoader__.load({
       nav: '事件钩子',
       title: '事件钩子',
       tagline: '当 DSH 事件发生时运行 Python 或 shell 代码。',
-      online: '在线',
-      offline: '离线',
-      latency: '{ms} 毫秒',
-      retry: '重试',
+      listening: '监听中 · {n} 个钩子',
       checking: '检查中…',
+      retry: '重试',
       hooksCount: '{n} 个钩子',
       overviewLabel: '概览',
       runsStat: '运行 · 近 {n} 次',
@@ -168,8 +168,6 @@ window.__ModuleLoader__.load({
       hooksEmpty: '尚未配置钩子 —— 请在 cordis.patch.yml 中添加。',
       runTest: '运行测试',
       running: '运行中…',
-      showScript: '查看脚本',
-      hideScript: '收起脚本',
       disabledTag: '已停用',
       timeoutLabel: '超时 {ms} 毫秒',
       resultOk: '成功',
@@ -180,42 +178,43 @@ window.__ModuleLoader__.load({
       durationLabel: '{ms} 毫秒',
       recentHeading: '最近运行',
       // 与 en 对应：0 钩子时不引用尚不存在的「运行测试」按钮，只指向真实
-      // 存在的入口（「手机通知」标题下的示例钩子 + 复制按钮）。
-      recentEmptyNoHooks: '还没有运行记录。运行只会由钩子产生——可先在下方「手机通知」里复制示例钩子，写入 cordis.patch.yml；之后每次触发与试跑都会记录在这里。',
+      // 存在的入口（「配置」标题下的示例钩子 + 复制按钮）。
+      recentEmptyNoHooks: '还没有运行记录。运行只会由钩子产生——可先在下方「配置」里复制示例钩子，写入 cordis.patch.yml；之后每次触发与试跑都会记录在这里。',
       recentEmptyWithHooks: '还没有运行记录。在上方「钩子」列表里点「运行测试」，或等待匹配事件触发，运行会出现在这里。',
       showOutput: '查看输出',
       hideOutput: '收起输出',
       dictionaryHeading: '事件字典',
-      phoneHeading: '手机通知',
-      phoneNote: '推送不是插件内置功能，由你自己的用户服务承担（例如 event-hooks-studio）。「发送测试通知」会通过它真实发送一条通知。',
-      serviceUrlLabel: '服务地址',
-      sampleHeading: '示例钩子',
+      configHeading: '配置',
+      configNote: '每个钩子都是你自己的代码：插件只在事件发生时运行它。钩子在 cordis.patch.yml 的 `hooks:` 下声明——复制下方示例并修改：',
+      viewFullCode: '查看完整代码',
+      collapseCode: '收起代码',
+      eventCodeMapHeading: '事件 → 代码',
+      noHookForEvent: '未配置',
+      mapHookCodeHint: '钩子脚本首行',
+      exampleForwardHeading: '示例 · 把事件转发给你自己的本机端点',
+      exampleForwardCode: '# 用户侧示例——你自己的代码、你自己运行的本机端点。\n# 插件只在事件发生时运行下面的脚本；它不内置、也不感知该端点。\nhooks:\n  - name: forward-event\n    events: [turn-complete, needs-input]\n    runtime: shell\n    timeoutMs: 5000\n    script: |\n      curl -sS -m 5 -X POST http://127.0.0.1:18765/send \\\n        -H \'Content-Type: application/json\' \\\n        -d "{\\"title\\":\\"DSH ${DSH_EVENT}\\",\\"content\\":\\"${DSH_SUMMARY}\\"}"',
+      exampleLogHeading: '示例 · 通用钩子（追加一行日志）',
+      exampleLogCode: '# 通用示例——纯本地操作，不涉及网络。\nhooks:\n  - name: log-turns\n    events: [turn-complete]\n    runtime: python\n    timeoutMs: 5000\n    script: |\n      import json, sys\n      payload = json.load(sys.stdin)\n      with open(\'/tmp/dsh-hooks.log\', \'a\', encoding=\'utf-8\') as fh:\n          fh.write(json.dumps(payload, ensure_ascii=False) + \'\\n\')',
       copy: '复制',
       copied: '已复制',
-      sendTest: '发送测试通知',
-      sending: '发送中…',
-      sentTo: '已送达 {n} 台手机。',
-      sentNone: '服务已响应，但没有手机连接。',
-      sendFailed: '服务不可达 —— 请确认服务正在运行。',
-      serviceUnreachable: '服务不可达',
       loadFailed: '面板数据加载失败。',
       refresh: '刷新',
       interpreterHint: '在 cordis.patch.yml 中设置 interpreters.python / interpreters.shell',
-      statusSummaryLoading: '事件钩子面板：正在加载配置与服务状态。',
-      statusSummaryHead: '事件钩子面板：已配置 {hooks} 个钩子，覆盖 {total} 类事件中的 {events} 类。通知服务',
-      statusLatency: '，延迟 {ms} 毫秒',
-      statusSummaryRuns: '。最近记录 {n} 次运行。',
-      signalOnline: '信号路由：已配置 {hooks} 个钩子，覆盖 {total} 类事件中的 {events} 类。服务在线，延迟 {ms} 毫秒。',
-      signalOnlinePlain: '信号路由：已配置 {hooks} 个钩子，覆盖 {total} 类事件中的 {events} 类。服务在线。',
-      signalOffline: '信号路由：已配置 {hooks} 个钩子，覆盖 {total} 类事件中的 {events} 类。服务离线。',
+      statusSummaryLoading: '事件钩子面板：正在加载配置。',
+      statusSummaryHead: '事件钩子面板：已配置 {hooks} 个钩子，覆盖 {total} 类事件中的 {events} 类。',
+      statusSummaryRuns: '最近记录 {n} 次运行。',
+      // 信号图的 sr-only 图注：用一句白话携带整张图的信息。
+      signalCaption: '信号路由：{hooks} 个钩子覆盖 {total} 类事件中的 {events} 类。解释器：{runtimes}。最近一次执行：{status}。',
+      lastRunOk: '成功',
+      lastRunFail: '失败',
+      lastRunNone: '尚无',
       evConfigured: '{event} · 已配置',
       evUnconfigured: '{event} · 未配置',
       hooksNodeTitle: '钩子汇聚节点 · 已配置 {n} 个钩子',
-      phoneTitleOnline: '手机节点 · 服务在线 · 延迟 {ms} 毫秒',
-      phoneTitleOnlinePlain: '手机节点 · 服务在线',
-      phoneTitleOffline: '手机节点 · 服务离线',
-      serviceBarOffline: '通知服务不可达。',
-      sendOfflineNote: '服务离线 —— 启动服务后重试。',
+      executorNodeTitle: '执行器节点 · {runtimes} · 最近一次执行{status}',
+      executorIdle: '空闲',
+      execOk: '成功',
+      execFail: '失败',
       'ev.turn-complete': '回合正常结束，智能体在等你。',
       'ev.turn-error': '回合因错误结束。',
       'ev.turn-aborted': '回合被取消（payload 带 cancelKind）。',
@@ -235,16 +234,13 @@ window.__ModuleLoader__.load({
 .eh-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .eh-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .eh-tagline { margin: 3px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; max-width: 34em; }
-.eh-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); border-radius: 999px; padding: 5px 10px; min-height: 24px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; cursor: pointer; color: var(--dsw-alias-label-secondary); transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease; }
-.eh-pill:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); }
-/* Offline pill: dashed hairline — the same "dashed = unavailable" language
-   as the empty states and the signal map's offline links. */
-.eh-pill-off { border-style: dashed; }
-.eh-pill .eh-latency { font-weight: 400; font-variant-numeric: tabular-nums; }
+/* Status pill: a static chip (not a control) — one dot plus the plugin's
+   own state: listening with N hooks, or checking while the first fetch is
+   in flight. */
+.eh-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); border-radius: 999px; padding: 5px 10px; min-height: 24px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--dsw-alias-label-secondary); }
 .eh-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dsw-alias-state-idle-primary); position: relative; transition: background-color 160ms ease; }
 .eh-dot.on { background: var(--dsw-alias-state-success-primary); }
 .eh-dot.on::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1px solid var(--dsw-alias-state-success-primary); animation: eh-pulse 2.2s ease-out infinite; }
-.eh-dot.bad { background: var(--dsw-alias-state-error-primary); }
 /* KPI cells — the panel's typographic signature: display-scale tabular
    numerals with tight tracking (the number IS the image), one small label
    separated from the numeral baseline. Interpreter paths live in a
@@ -300,15 +296,15 @@ window.__ModuleLoader__.load({
 .eh-btn.ghost::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 3px; height: 1px; background: currentColor; opacity: 0.75; transform: scaleX(0); transform-origin: left center; transition: transform 180ms var(--eh-ease); }
 .eh-btn.ghost:hover:not(:disabled) { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l2); }
 .eh-btn.ghost:hover:not(:disabled)::after { transform: scaleX(1); }
-.eh-btn:focus-visible, .eh-pill:focus-visible, .eh-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.eh-btn:focus-visible, .eh-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .eh-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-brand-primary); animation: eh-rotate 0.7s linear infinite; flex: none; }
 /* Collapsibles: grid-template-rows 0fr→1fr height animation plus a delayed
    visibility flip so collapsed content is skipped by screen readers; every
    expansion in the panel shares one easing (--eh-ease) and 200ms duration. */
-.eh-collapse { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 200ms var(--eh-ease), visibility 0s linear 200ms; }
-.eh-collapse.eh-collapse-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 200ms var(--eh-ease), visibility 0s; }
-.eh-collapse-inner { overflow: hidden; min-height: 0; opacity: 0; transition: opacity 200ms var(--eh-ease); }
-.eh-collapse-open .eh-collapse-inner { opacity: 1; }
+/* Hook code block: the script is visible by default (first lines); the
+   expand button sits under it, left-aligned with the code. */
+.eh-codeblock { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.eh-codeblock .eh-script { margin: 8px 0 0; width: 100%; box-sizing: border-box; }
 /* Code blocks never wrap mid-string: long payload lines scroll inside the
    block (thin hairline scrollbar) instead of breaking the page or the
    string. */
@@ -321,7 +317,7 @@ window.__ModuleLoader__.load({
 .eh-result .eh-verdict.fail { color: var(--dsw-alias-state-error-primary); }
 .eh-result .eh-verdict.warn { color: var(--dsw-alias-state-warn-primary); }
 .eh-result .eh-output { color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; white-space: pre-wrap; word-break: break-word; width: 100%; margin: 2px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); max-height: 140px; overflow-y: auto; }
-/* One-shot 180ms flash when a send-test result lands next to the button. */
+/* One-shot 180ms flash when a copy confirmation lands next to the button. */
 .eh-feedback-new { display: inline-block; transform-origin: left center; animation: eh-flash 180ms ease-out; }
 .eh-timeline { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; }
 .eh-run { display: flex; align-items: center; gap: 8px; padding: 5px 0 5px 14px; border-left: 2px solid var(--dsw-alias-border-l1); position: relative; flex-wrap: wrap; }
@@ -336,20 +332,20 @@ window.__ModuleLoader__.load({
 .eh-dictitem dt { margin: 0; }
 .eh-dictitem dt .eh-chip { margin-bottom: 2px; }
 .eh-dictitem dd { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+/* Event → code rows: hook name + first script line; unconfigured events
+   show a plain secondary label in the dashed language of the empty states. */
+.eh-map-none { color: var(--dsw-alias-label-secondary); }
+.eh-map-hook { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: 2px; }
+.eh-map-hookname { font-weight: 550; flex: none; display: inline-flex; align-items: baseline; gap: 4px; }
+.eh-map-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eh-note { margin: 0 0 10px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
-.eh-urlrow { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.eh-url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; padding: 4px 8px; overflow-x: auto; white-space: nowrap; }
-.eh-label { color: var(--dsw-alias-label-secondary); font-size: 11px; flex: none; }
 .eh-empty { border: 1px dashed var(--dsw-alias-border-l2); border-radius: 7px; padding: 10px 12px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
 .eh-error { display: flex; align-items: center; gap: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 7px; padding: 6px 10px; font-size: 11.5px; background: transparent; }
-/* Inline service-failure bar: same error hairline as .eh-error, but it
-   lives inside the phone section next to the send action. */
-.eh-alert { display: flex; align-items: center; gap: 8px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 7px; padding: 5px 6px 5px 10px; margin: 0 0 10px; font-size: 11.5px; color: var(--dsw-alias-state-error-primary); background: transparent; }
 .eh-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .eh-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; margin: -1px; padding: 0; }
 /* Signal map — the panel's signature visual: one compact routing diagram.
    Seven event ticks fan into a junction; a trunk runs through the HOOKS
-   node; a single link reaches the PHONE node. Pure token strokes, never
+   node; a single link reaches the EXECUTOR node. Pure token strokes, never
    literal colors. Two layouts share this one styling: the horizontal map
    (.eh-sig-h) above 480px, the vertical compact map (.eh-sig-v) at ≤480px.
    The thin run pulse is stroke-dashoffset only, fires once per new run
@@ -378,31 +374,32 @@ window.__ModuleLoader__.load({
 .eh-sig-line-on { fill: none; stroke: var(--dsw-alias-label-secondary); stroke-width: 2.8; opacity: 0.8; animation: eh-sig-breathe 9s linear infinite; }
 .eh-sig-line-off { fill: none; stroke: var(--dsw-alias-label-secondary); stroke-width: 2.8; stroke-dasharray: 2.5 2.5; opacity: 0.45; animation: eh-sig-drift 8s linear infinite; }
 .eh-sig-trunk { fill: none; stroke: var(--dsw-alias-label-secondary); stroke-width: 3; opacity: 0.8; animation: eh-sig-breathe 9s linear infinite; }
-.eh-sig-trunk-off { fill: none; stroke: var(--dsw-alias-state-error-primary); stroke-width: 3; stroke-dasharray: 4 3; opacity: 0.8; animation: eh-sig-drift7 9s linear infinite; }
 .eh-sig-junction { fill: var(--dsw-alias-border-l2); }
 .eh-sig-box { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; }
-.eh-sig-box-off { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-state-error-primary); stroke-width: 1.2; stroke-dasharray: 3.5 2.5; }
 .eh-sig-cap { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; fill: var(--dsw-alias-label-secondary); }
 .eh-sig-count { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; fill: var(--dsw-alias-label-primary); }
-.eh-sig-lat { font-size: 10.5px; font-variant-numeric: tabular-nums; fill: var(--dsw-alias-label-secondary); }
-.eh-sig-off-text { font-size: 10px; fill: var(--dsw-alias-state-error-primary); }
+/* EXECUTOR node sub-lines: runtimes in secondary ink, the last-run verdict
+   in the state tokens (success / error). */
+.eh-sig-sub { font-size: 10.5px; font-variant-numeric: tabular-nums; fill: var(--dsw-alias-label-secondary); }
+.eh-sig-ok { fill: var(--dsw-alias-state-success-primary); }
+.eh-sig-fail { fill: var(--dsw-alias-state-error-primary); }
 .eh-signal-pulse { fill: none; stroke: var(--dsw-alias-label-primary); stroke-width: 1.3; opacity: 0.85; }
 /* Idle breathing, tuned so the signature reads at 1x (and moves enough
-   pixels between two frames ~1s apart to be unmistakable): solid online
+   pixels between two frames ~1s apart to be unmistakable): solid wired
    wires breathe opacity 0.75↔0.9 while dashed wires march
    stroke-dashoffset. Every per-cycle displacement is an exact multiple
    of its dash pattern's period (60 = 12×5 for the 2.5/2.5 event lines,
-   21 = 3×7 for the 4/3 offline link, 12 = 4×3 for the 1.6/1.4 event
-   ticks) so each loop wraps seamlessly. The march speeds are the calmest
-   that still displace a half period modulo the pattern over ANY 1s
-   window (7.5 mod 5 = 2.5, 1.5 mod 3 = 1.5): the frame-to-frame pixel
-   difference is then phase-independent — every 1s pair of frames shows
-   the maximum dash shift, which is what makes the idle state verifiably
-   alive instead of depending on capture luck. Unconfigured fan lines keep
-   the secondary ink at 0.45 opacity — the dash pattern plus the halved
-   ink is what separates them from configured solid wires, and the
-   brighter ink keeps the marching edge pixels well above the visibility
-   floor. Frozen completely under prefers-reduced-motion. */
+   12 = 4×3 for the 1.6/1.4 event ticks) so each loop wraps seamlessly.
+   The march speeds are the calmest that still displace a half period
+   modulo the pattern over ANY 1s window (7.5 mod 5 = 2.5, 1.5 mod 3 =
+   1.5): the frame-to-frame pixel difference is then phase-independent —
+   every 1s pair of frames shows the maximum dash shift, which is what
+   makes the idle state verifiably alive instead of depending on capture
+   luck. Unconfigured fan lines keep the secondary ink at 0.45 opacity —
+   the dash pattern plus the halved ink is what separates them from
+   configured solid wires, and the brighter ink keeps the marching edge
+   pixels well above the visibility floor. Frozen completely under
+   prefers-reduced-motion. */
 @keyframes eh-sig-breathe {
   0% { opacity: 0.75; }
   50% { opacity: 0.9; }
@@ -411,10 +408,6 @@ window.__ModuleLoader__.load({
 @keyframes eh-sig-drift {
   from { stroke-dashoffset: 0; }
   to { stroke-dashoffset: 60; }
-}
-@keyframes eh-sig-drift7 {
-  from { stroke-dashoffset: 0; }
-  to { stroke-dashoffset: 21; }
 }
 @keyframes eh-sig-drift3 {
   from { stroke-dashoffset: 0; }
@@ -430,15 +423,15 @@ window.__ModuleLoader__.load({
   .eh-sec { animation: none; }
   .eh-dot.on::after { animation: none; opacity: 0; }
   .eh-spin { animation-duration: 1.6s; }
-  .eh-btn, .eh-pill, .eh-dot, .eh-collapse, .eh-collapse-inner, .eh-btn.primary::after, .eh-btn.ghost::after { transition: none; }
+  .eh-btn, .eh-pill, .eh-dot, .eh-btn.primary::after, .eh-btn.ghost::after { transition: none; }
   /* The signal-map pulse is WAAPI-driven; its JS guard checks
      prefers-reduced-motion before animating, so nothing loops here. */
   .eh-run.eh-run-new, .eh-result .eh-verdict, .eh-feedback-new, .eh-kpi-in { animation: none; }
   /* Idle wire breathing is motion too — fully static under reduce. */
-  .eh-sig-line-on, .eh-sig-line-off, .eh-sig-trunk, .eh-sig-trunk-off, .eh-sig-node-off { animation: none; }
+  .eh-sig-line-on, .eh-sig-line-off, .eh-sig-trunk, .eh-sig-node-off { animation: none; }
 }
 /* ≤480px: KPI numerals drop one step but stay 2×2 display-scale, the
-   signal map swaps to its vertical compact layout (ticks → HOOKS → PHONE
+   signal map swaps to its vertical compact layout (ticks → HOOKS → EXECUTOR
    all visible, no horizontal scroll), hook rows become cards (name / tags
    / actions on their own lines), dictionary goes single column, code font
    drops one step, bottom padding tightens. */
@@ -509,26 +502,19 @@ window.__ModuleLoader__.load({
       return h('span', { className: classes.join(' ') }, children)
     }
 
-    function StatusPill({ service, t, onRetry }) {
-      const online = Boolean(service && service.online)
-      const label = online ? t('online') : t('offline')
-      const latency = online && service.latencyMs !== null && service.latencyMs !== undefined
-        ? t('latency', { ms: Math.round(service.latencyMs) })
-        : null
+    // The head pill is a pure plugin state, not a control: one dot plus
+    // "listening · N hooks" once the first status landed, "checking…"
+    // while the fetch is in flight.
+    function StatusPill({ status, t }) {
+      const loaded = Boolean(status)
+      const hooks = status && status.config && Array.isArray(status.config.hooks)
+        ? status.config.hooks.length
+        : 0
       return h(
-        'button',
-        {
-          type: 'button',
-          className: online ? 'eh-pill' : 'eh-pill eh-pill-off',
-          onClick: onRetry,
-          title: service ? service.url : '',
-          // Accessible name must contain ALL visible text (label + latency),
-          // otherwise axe reports label-content-name-mismatch when online.
-          'aria-label': [label, latency, service && service.url].filter(Boolean).join(' '),
-        },
-        h('span', { className: online ? 'eh-dot on' : 'eh-dot bad', 'aria-hidden': true }),
-        h('span', null, label),
-        latency ? h('span', { className: 'eh-latency' }, latency) : null,
+        'span',
+        { className: 'eh-pill' },
+        h('span', { className: loaded ? 'eh-dot on' : 'eh-dot', 'aria-hidden': true }),
+        h('span', null, loaded ? t('listening', { n: hooks }) : t('checking')),
       )
     }
 
@@ -600,7 +586,8 @@ window.__ModuleLoader__.load({
     }
 
     // The signature visual: a compact routing diagram from the seven event
-    // ticks, through the HOOKS node, to the PHONE node. Two SVG layouts
+    // ticks, through the HOOKS node, to the EXECUTOR node (the interpreters
+    // the configured hooks use, plus the last-run verdict). Two SVG layouts
     // render from the same builders so they can never drift semantically —
     // the horizontal map above 480px, a vertical compact map at ≤480px where
     // every node stays on the first screen without horizontal scrolling.
@@ -609,8 +596,8 @@ window.__ModuleLoader__.load({
     // lands, a thin ink pulse sweeps the route that run took once in
     // whichever layout is displayed (stroke-dashoffset only, 340ms, never
     // looping, never under prefers-reduced-motion). Between runs the wires
-    // idle-breathe via CSS (dashed lines march dashoffset, solid online
-    // wires breathe opacity), frozen under reduced motion.
+    // idle-breathe via CSS (dashed lines march dashoffset, solid wires
+    // breathe opacity), frozen under reduced motion.
     function SignalMap({ status, t }) {
       const config = status && status.config ? status.config : null
       const hooks = config ? config.hooks : []
@@ -648,20 +635,22 @@ window.__ModuleLoader__.load({
         return () => animations.forEach(animation => animation.cancel())
       }, [pulse && pulse.id])
 
-      const service = status && status.service ? status.service : null
-      const online = Boolean(service && service.online)
-      const latency = online && service.latencyMs !== null && service.latencyMs !== undefined
-        ? Math.round(service.latencyMs)
-        : null
-      const params = { hooks: hooks.length, events: events.size, total: EVENT_NAMES.length }
-      const caption = online
-        ? (latency !== null ? t('signalOnline', { ...params, ms: latency }) : t('signalOnlinePlain', params))
-        : t('signalOffline', params)
+      const runtimes = [...new Set(hooks.map(hook => hook.runtime))]
+      const lastRun = recent.length > 0 ? recent[recent.length - 1] : null
+      const runtimesText = runtimes.length > 0 ? runtimes.join(' / ') : t('executorIdle')
+      const lastStatus = lastRun
+        ? (lastRun.ok ? t('lastRunOk') : t('lastRunFail'))
+        : t('lastRunNone')
+      const caption = t('signalCaption', {
+        hooks: hooks.length,
+        events: events.size,
+        total: EVENT_NAMES.length,
+        runtimes: runtimesText,
+        status: lastStatus,
+      })
 
       const pulseIndex = pulse ? EVENT_NAMES.indexOf(pulse.event) : -1
-      const phoneTitle = online
-        ? (latency !== null ? t('phoneTitleOnline', { ms: latency }) : t('phoneTitleOnlinePlain'))
-        : t('phoneTitleOffline')
+      const executorTitle = t('executorNodeTitle', { runtimes: runtimesText, status: lastStatus })
 
       // Shared builders: identical ticks / node bodies in both layouts,
       // parameterised only by geometry.
@@ -684,12 +673,25 @@ window.__ModuleLoader__.load({
         h('rect', { x: node.x, y: node.y, width: node.w, height: node.h, rx: 8, className: 'eh-sig-box' }),
         h('text', { x: node.x + node.w / 2, y: node.y + geo.capDy, textAnchor: 'middle', className: 'eh-sig-cap' }, key),
       )
+      // The EXECUTOR node: which interpreters the configured hooks use, and
+      // the verdict of the most recent run. No hooks at all reads as idle.
+      const executorNode = geo => h(
+        'g',
+        null,
+        h('title', null, executorTitle),
+        h('rect', { x: geo.executor.x, y: geo.executor.y, width: geo.executor.w, height: geo.executor.h, rx: 8, className: 'eh-sig-box' }),
+        h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execCapDy, textAnchor: 'middle', className: 'eh-sig-cap' }, 'EXECUTOR'),
+        h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execLine2Dy, textAnchor: 'middle', className: 'eh-sig-sub' }, runtimesText),
+        lastRun
+          ? h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execLine3Dy, textAnchor: 'middle', className: `eh-sig-sub ${lastRun.ok ? 'eh-sig-ok' : 'eh-sig-fail'}` }, lastRun.ok ? t('execOk') : t('execFail'))
+          : null,
+      )
 
       const horizontalWire = y => `M ${SIG.lineX} ${y} C ${SIG.lineX + 10} ${y}, ${SIG.lineX + 18} ${SIG.midY}, ${SIG.junctionX} ${SIG.midY}`
       const verticalWire = y => `M ${SIGV.wireX} ${y} C ${SIGV.wireX + 12} ${y}, ${SIGV.wireX + 20} ${SIGV.junctionY}, ${SIGV.junctionX} ${SIGV.junctionY}`
       const horizontalPulse = pulseIndex >= 0
-        ? `M ${SIG.lineX} ${SIG.rows[pulseIndex]} C ${SIG.lineX + 10} ${SIG.rows[pulseIndex]}, ${SIG.lineX + 18} ${SIG.midY}, ${SIG.junctionX} ${SIG.midY} L ${SIG.phone.x} ${SIG.midY}`
-        : `M ${SIG.junctionX} ${SIG.midY} L ${SIG.phone.x} ${SIG.midY}`
+        ? `M ${SIG.lineX} ${SIG.rows[pulseIndex]} C ${SIG.lineX + 10} ${SIG.rows[pulseIndex]}, ${SIG.lineX + 18} ${SIG.midY}, ${SIG.junctionX} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`
+        : `M ${SIG.junctionX} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`
       const verticalPulse = pulseIndex >= 0
         ? `M ${SIGV.wireX} ${SIGV.rows[pulseIndex]} C ${SIGV.wireX + 12} ${SIGV.rows[pulseIndex]}, ${SIGV.wireX + 20} ${SIGV.junctionY}, ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.junctionX} ${SIGV.endY}`
         : `M ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.junctionX} ${SIGV.endY}`
@@ -714,24 +716,15 @@ window.__ModuleLoader__.load({
             h('circle', { cx: SIG.junctionX, cy: SIG.midY, r: 2, className: 'eh-sig-junction' }),
             nodeBox(SIG, 'HOOKS', SIG.hooks, t('hooksNodeTitle', { n: hooks.length })),
             h('text', { x: SIG.hooks.x + SIG.hooks.w / 2, y: SIG.hooks.y + SIG.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
-            h(
-              'g',
-              null,
-              h('title', null, phoneTitle),
-              h('path', {
-                d: `M ${SIG.hooks.x + SIG.hooks.w} ${SIG.midY} L ${SIG.phone.x} ${SIG.midY}`,
-                className: online ? 'eh-sig-trunk' : 'eh-sig-trunk-off',
-              }),
-              h('rect', { x: SIG.phone.x, y: SIG.phone.y, width: SIG.phone.w, height: SIG.phone.h, rx: 8, className: online ? 'eh-sig-box' : 'eh-sig-box-off' }),
-              h('text', { x: SIG.phone.x + SIG.phone.w / 2, y: SIG.phone.y + SIG.capDy, textAnchor: 'middle', className: 'eh-sig-cap' }, 'PHONE'),
-              online
-                ? h('text', { x: SIG.phone.x + SIG.phone.w / 2, y: SIG.phone.y + SIG.countDy, textAnchor: 'middle', className: 'eh-sig-lat' }, latency !== null ? t('latency', { ms: latency }) : t('online'))
-                : h('text', { x: SIG.phone.x + SIG.phone.w / 2, y: SIG.phone.y + SIG.countDy, textAnchor: 'middle', className: 'eh-sig-off-text' }, t('offline')),
-            ),
+            h('path', {
+              d: `M ${SIG.hooks.x + SIG.hooks.w} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`,
+              className: 'eh-sig-trunk',
+            }),
+            executorNode(SIG),
           ),
           h(
             'svg',
-            { className: 'eh-sig-v', viewBox: '0 0 230 246', 'aria-hidden': true, focusable: 'false' },
+            { className: 'eh-sig-v', viewBox: '0 0 230 252', 'aria-hidden': true, focusable: 'false' },
             eventTicks(SIGV, verticalWire),
             h('path', { d: `M ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.hooks.x + SIGV.hooks.w / 2} ${SIGV.hooks.y}`, className: 'eh-sig-trunk' }),
             h('path', {
@@ -743,20 +736,11 @@ window.__ModuleLoader__.load({
             h('circle', { cx: SIGV.junctionX, cy: SIGV.junctionY, r: 2, className: 'eh-sig-junction' }),
             nodeBox(SIGV, 'HOOKS', SIGV.hooks, t('hooksNodeTitle', { n: hooks.length })),
             h('text', { x: SIGV.hooks.x + SIGV.hooks.w / 2, y: SIGV.hooks.y + SIGV.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
-            h(
-              'g',
-              null,
-              h('title', null, phoneTitle),
-              h('path', {
-                d: `M ${SIGV.junctionX} ${SIGV.hooks.y + SIGV.hooks.h} L ${SIGV.junctionX} ${SIGV.phone.y}`,
-                className: online ? 'eh-sig-trunk' : 'eh-sig-trunk-off',
-              }),
-              h('rect', { x: SIGV.phone.x, y: SIGV.phone.y, width: SIGV.phone.w, height: SIGV.phone.h, rx: 8, className: online ? 'eh-sig-box' : 'eh-sig-box-off' }),
-              h('text', { x: SIGV.phone.x + SIGV.phone.w / 2, y: SIGV.phone.y + SIGV.capDy, textAnchor: 'middle', className: 'eh-sig-cap' }, 'PHONE'),
-              online
-                ? h('text', { x: SIGV.phone.x + SIGV.phone.w / 2, y: SIGV.phone.y + SIGV.countDy, textAnchor: 'middle', className: 'eh-sig-lat' }, latency !== null ? t('latency', { ms: latency }) : t('online'))
-                : h('text', { x: SIGV.phone.x + SIGV.phone.w / 2, y: SIGV.phone.y + SIGV.countDy, textAnchor: 'middle', className: 'eh-sig-off-text' }, t('offline')),
-            ),
+            h('path', {
+              d: `M ${SIGV.junctionX} ${SIGV.hooks.y + SIGV.hooks.h} L ${SIGV.junctionX} ${SIGV.executor.y}`,
+              className: 'eh-sig-trunk',
+            }),
+            executorNode(SIGV),
           ),
         ),
         h('figcaption', { className: 'eh-sr-only' }, caption),
@@ -811,6 +795,15 @@ window.__ModuleLoader__.load({
         return `${hook.name}: ${testState.run.timedOut ? t('resultTimeout') : testState.run.ok ? t('resultOk') : t('resultFail')}`
       })()
 
+      // Code-first row: the hook's script is visible by default (first
+      // lines, monospace, newlines preserved); "View full code" expands to
+      // the full server-side preview (clipped at 8 lines / 480 chars there).
+      const preview = hook.scriptPreview || ''
+      const lines = preview.split('\n')
+      const COLLAPSED_LINES = 4
+      const hasMore = lines.length > COLLAPSED_LINES
+      const shownCode = open || !hasMore ? preview : `${lines.slice(0, COLLAPSED_LINES).join('\n')}\n…`
+
       return h(
         'li',
         { className: 'eh-hook' },
@@ -824,17 +817,6 @@ window.__ModuleLoader__.load({
           h('span', { className: 'eh-meta' }, `${hook.runtime} · ${t('timeoutLabel', { ms: hook.timeoutMs })}`),
           h('span', { className: 'eh-spacer' }),
           h('span', { className: 'eh-hookactions' },
-            hook.scriptPreview ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'eh-btn ghost',
-                onClick: () => setOpen(!open),
-                'aria-expanded': open,
-                'aria-controls': scriptId,
-              },
-              open ? t('hideScript') : t('showScript'),
-            ) : null,
             h(
               'button',
               { type: 'button', className: 'eh-btn', onClick: run, disabled: running },
@@ -842,12 +824,22 @@ window.__ModuleLoader__.load({
               running ? t('running') : t('runTest'),
             )),
         ),
-        // Always mounted so the 0fr→1fr collapse can animate; visibility is
-        // gated while collapsed so screen readers skip the hidden script.
-        hook.scriptPreview
-          ? h('div', { id: scriptId, className: open ? 'eh-collapse eh-collapse-open' : 'eh-collapse' },
-            h('div', { className: 'eh-collapse-inner' },
-              h('pre', { className: 'eh-script' }, hook.scriptPreview)))
+        preview
+          ? h('div', { className: 'eh-codeblock' },
+            h('pre', { id: scriptId, className: 'eh-script' }, shownCode),
+            hasMore
+              ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'eh-btn ghost',
+                  onClick: () => setOpen(!open),
+                  'aria-expanded': open,
+                  'aria-controls': scriptId,
+                },
+                open ? t('collapseCode') : t('viewFullCode'),
+              )
+              : null)
           : null,
         verdict,
         h('span', { className: 'eh-live', role: 'status', 'aria-live': 'polite' }, announcement),
@@ -874,7 +866,7 @@ window.__ModuleLoader__.load({
       const recent = status && Array.isArray(status.recent) ? status.recent : []
       // The empty-state copy must only name controls that exist: the Run
       // test button only renders on configured hooks, so with zero hooks the
-      // text points at the example-hook copy entry instead.
+      // text points at the Configuration examples below instead.
       const hookCount = status && status.config && Array.isArray(status.config.hooks)
         ? status.config.hooks.length
         : 0
@@ -962,51 +954,19 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function sampleHookScript(serviceUrl) {
-      return [
-        'hooks:',
-        '  - name: phone-notify',
-        '    events: [turn-complete, needs-input]',
-        '    runtime: shell',
-        '    timeoutMs: 5000',
-        '    script: |',
-        `      curl -sS -m 5 -X POST ${serviceUrl}/send \\`,
-        "        -H 'Content-Type: application/json' \\",
-        '        -d "{\\"title\\":\\"DSH ${DSH_EVENT}\\",\\"content\\":\\"${DSH_SUMMARY}\\"}"',
-      ].join('\n')
-    }
-
-    function PhoneSection({ status, t, onRetry }) {
-      const [notifyState, setNotifyState] = useState(null)
+    // Copyable-example plumbing shared by the Configuration section.
+    function CopyButton({ text, t }) {
       const [copied, setCopied] = useState(false)
-      const serviceUrl = (status && status.config && status.config.service && status.config.service.url) || DEFAULT_SERVICE_URL
-      const sample = sampleHookScript(serviceUrl)
-      const service = status && status.service ? status.service : null
-      // Offline is a first-class state, not an error overlay: the pill goes
-      // dashed, an inline alert bar offers retry, and the send button stays
-      // natively disabled with an explanation next to it.
-      const offline = !(service && service.online)
-
-      const send = async () => {
-        setNotifyState({ phase: 'sending' })
-        try {
-          const data = await api('/notify', { method: 'POST', body: '{}' })
-          setNotifyState({ phase: 'done', delivered: data.delivered })
-        } catch (error) {
-          setNotifyState({ phase: 'done', error: String((error && error.message) || error) })
-        }
-      }
-
       const copy = async () => {
         let ok = false
         try {
-          await navigator.clipboard.writeText(sample)
+          await navigator.clipboard.writeText(text)
           ok = true
         } catch {
           // Fallback for contexts without the async clipboard API.
           try {
             const area = document.createElement('textarea')
-            area.value = sample
+            area.value = text
             area.setAttribute('readonly', '')
             area.style.position = 'fixed'
             area.style.opacity = '0'
@@ -1023,79 +983,80 @@ window.__ModuleLoader__.load({
           setTimeout(() => setCopied(false), 1_600)
         }
       }
+      return h(
+        'button',
+        { type: 'button', className: 'eh-btn ghost', onClick: copy },
+        h('span', { className: copied ? 'eh-feedback-new' : undefined }, copied ? t('copied') : t('copy')),
+      )
+    }
 
-      const feedback = (() => {
-        if (notifyState === null) {
-          return offline ? h('span', { className: 'eh-meta' }, t('sendOfflineNote')) : null
+    // "Event → code": every event in one pass — which hooks handle it and
+    // the first line of each hook's script; unconfigured events say so.
+    function EventCodeMap({ status, t }) {
+      const config = status && status.config ? status.config : null
+      const hooks = config ? config.hooks : []
+      const byEvent = new Map()
+      for (const hook of hooks) {
+        for (const event of hook.events) {
+          if (!byEvent.has(event)) byEvent.set(event, [])
+          byEvent.get(event).push(hook)
         }
-        if (notifyState.phase === 'sending') {
-          return h('span', { className: 'eh-meta' },
-            h(Spinner), ' ', t('sending'))
-        }
-        if (notifyState.error) {
-          return h('div', { className: 'eh-result' },
-            h('span', { className: 'eh-verdict fail' }, t('serviceUnreachable')),
-            h('span', { className: 'eh-meta' }, notifyState.error))
-        }
-        if (notifyState.delivered === 0) {
-          return h('span', { className: 'eh-meta eh-feedback-new' }, t('sentNone'))
-        }
-        return h('span', { className: 'eh-meta eh-feedback-new' }, t('sentTo', { n: notifyState.delivered }))
-      })()
-
+      }
       return h(
         'section',
-        { className: 'eh-sec', 'aria-labelledby': 'eh-sec-phone', style: { animationDelay: '180ms' } },
-        h('h3', { id: 'eh-sec-phone', className: 'eh-heading' }, t('phoneHeading')),
-        h('p', { className: 'eh-note' }, t('phoneNote')),
-        offline
-          ? h(
-            'div',
-            { className: 'eh-alert', role: 'alert' },
-            h('span', null, t('serviceBarOffline')),
-            h('span', { className: 'eh-spacer' }),
-            h('button', { type: 'button', className: 'eh-btn', onClick: onRetry }, t('retry')),
-          )
-          : null,
+        { className: 'eh-sec', 'aria-labelledby': 'eh-sec-map', style: { animationDelay: '68ms' } },
+        h('h3', { id: 'eh-sec-map', className: 'eh-heading' }, t('eventCodeMapHeading')),
         h(
+          'dl',
+          { className: 'eh-dict' },
+          EVENT_NAMES.map(event => {
+            const handles = byEvent.get(event) || []
+            return h(
+              'div',
+              { key: event, className: 'eh-dictitem' },
+              h('dt', null, h(Chip, { tone: handles.length > 0 ? 'hot' : 'cold' }, event)),
+              h('dd', null,
+                handles.length === 0
+                  ? h('span', { className: 'eh-map-none' }, t('noHookForEvent'))
+                  : handles.map(hook => h(
+                    'span',
+                    { key: hook.name, className: 'eh-map-hook' },
+                    h('span', { className: 'eh-map-hookname' },
+                      hook.name,
+                      hook.enabled ? null : h(Chip, { warn: true }, t('disabledTag'))),
+                    h('code', { className: 'eh-map-code', title: t('mapHookCodeHint') },
+                      (hook.scriptPreview || '').split('\n')[0] || '—'),
+                  ))),
+            )
+          }),
+        ),
+      )
+    }
+
+    // Configuration: the hooks are user code; these copyable examples show
+    // the two shapes a hook takes. The forward example quotes a local
+    // endpoint the USER runs — the plugin neither ships nor knows about it.
+    function ConfigurationSection({ t }) {
+      const examples = [
+        { key: 'forward', heading: t('exampleForwardHeading'), code: t('exampleForwardCode') },
+        { key: 'log', heading: t('exampleLogHeading'), code: t('exampleLogCode') },
+      ]
+      return h(
+        'section',
+        { className: 'eh-sec', 'aria-labelledby': 'eh-sec-config', style: { animationDelay: '180ms' } },
+        h('h3', { id: 'eh-sec-config', className: 'eh-heading' }, t('configHeading')),
+        h('p', { className: 'eh-note' }, t('configNote')),
+        examples.map((example, index) => h(
           'div',
-          { className: 'eh-urlrow' },
-          h('span', { className: 'eh-label' }, t('serviceUrlLabel')),
-          h('code', { className: 'eh-url' }, serviceUrl),
-        ),
-        // Sub-heading inside the phone section: h4 keeps the panel's
-        // h2 (title) → h3 (sections) → h4 (sub-sections) hierarchy intact.
-        h(
-          'h4',
-          { className: 'eh-heading', style: { marginBottom: 6 } },
-          t('sampleHeading'),
+          { key: example.key, className: 'eh-config-example', style: index === 0 ? undefined : { marginTop: 12 } },
           h(
-            'button',
-            { type: 'button', className: 'eh-btn ghost', onClick: copy },
-            copied ? t('copied') : t('copy'),
+            'h4',
+            { className: 'eh-heading', style: { marginBottom: 6 } },
+            example.heading,
+            h(CopyButton, { text: example.code, t }),
           ),
-        ),
-        h('pre', { className: 'eh-script' }, sample),
-        h(
-          'div',
-          { className: 'eh-result', style: { marginTop: 10 } },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'eh-btn primary',
-              onClick: send,
-              disabled: offline || (notifyState !== null && notifyState.phase === 'sending'),
-            },
-            notifyState !== null && notifyState.phase === 'sending' ? h(Spinner) : null,
-            notifyState !== null && notifyState.phase === 'sending' ? t('sending') : t('sendTest'),
-          ),
-          feedback,
-          h('span', { className: 'eh-live', role: 'status', 'aria-live': 'polite' },
-            notifyState !== null && notifyState.phase === 'done'
-              ? (notifyState.error ? t('sendFailed') : (notifyState.delivered === 0 ? t('sentNone') : t('sentTo', { n: notifyState.delivered })))
-              : ''),
-        ),
+          h('pre', { className: 'eh-script' }, example.code),
+        )),
       )
     }
 
@@ -1130,11 +1091,10 @@ window.__ModuleLoader__.load({
         }, [refresh])
 
         const status = state.status
-        const service = status ? status.service : null
 
         // sr-only live summary: the first thing a screen reader announces —
-        // configuration size, service state and recent-run count in one
-        // line, refreshed with every poll.
+        // configuration size and recent-run count in one line, refreshed
+        // with every poll.
         const summary = !status
           ? t('statusSummaryLoading')
           : (() => {
@@ -1143,13 +1103,7 @@ window.__ModuleLoader__.load({
             const events = new Set()
             for (const hook of hooks) for (const event of hook.events) events.add(event)
             const recentRuns = Array.isArray(status.recent) ? status.recent : []
-            const online = Boolean(service && service.online)
-            const latency = online && service.latencyMs !== null && service.latencyMs !== undefined
-              ? t('statusLatency', { ms: Math.round(service.latencyMs) })
-              : ''
             return t('statusSummaryHead', { hooks: hooks.length, events: events.size, total: EVENT_NAMES.length })
-              + (online ? t('online') : t('offline'))
-              + latency
               + t('statusSummaryRuns', { n: recentRuns.length })
           })()
 
@@ -1163,11 +1117,7 @@ window.__ModuleLoader__.load({
             h('div', null,
               h('h2', { id: 'eh-panel-title', className: 'eh-title' }, t('title')),
               h('p', { className: 'eh-tagline' }, t('tagline'))),
-            h(StatusPill, {
-              service,
-              t,
-              onRetry: refresh,
-            }),
+            h(StatusPill, { status, t }),
           ),
           state.error && status === null
             ? h('div', { className: 'eh-error', role: 'alert' },
@@ -1180,9 +1130,10 @@ window.__ModuleLoader__.load({
                 h(Overview, { status, t }),
                 h(SignalMap, { status, t }),
                 h(HooksSection, { status, t, onRan: refresh }),
+                h(EventCodeMap, { status, t }),
                 h(RecentSection, { status, t }),
                 h(DictionarySection, { status, t }),
-                h(PhoneSection, { status, t, onRetry: refresh }))
+                h(ConfigurationSection, { t }))
               : h(React.Fragment, null,
                 // First paint: the KPI grid and section shells render right
                 // away with placeholder numerals, so the fetch swap keeps the
@@ -1220,7 +1171,7 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------------
-    // Client service: dictionaries, styles, slot registrations.
+    // Client half: dictionaries, styles, slot registrations.
     // ------------------------------------------------------------------
     return {
       inject: ['slots', 'locale'],

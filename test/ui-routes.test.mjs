@@ -6,9 +6,10 @@ import { createRuntime } from '../index.js'
 import { createUiHandler, UI_ROUTE_PATH } from '../lib/ui-routes.js'
 
 /**
- * Route tests without any server: fake req/res doubles plus a mock fetch for
- * the outbound user-service calls. The handler is exercised exactly the way
- * the host webServer calls it: (req, res, peer).
+ * Route tests without any server: fake req/res doubles. The handler is
+ * exercised exactly the way the host webServer calls it: (req, res, peer).
+ * The routes only read the runtime's in-memory state and run configured
+ * hooks — there is no outbound call to mock.
  */
 
 const OWNER = { principal: { kind: 'owner' } }
@@ -60,24 +61,6 @@ async function call(handler, reqOptions, ...peerArgs) {
   return res
 }
 
-/** Mock fetch: records every call and answers from a queue or a handler. */
-function mockFetch(responder) {
-  const calls = []
-  const impl = async (url, init) => {
-    calls.push({ url, init })
-    return responder(url, init, calls.length)
-  }
-  return { calls, impl }
-}
-
-function jsonResponse(status, payload) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-  }
-}
-
 function makeRuntime(overrides = {}) {
   return createRuntime({}, {
     hooks: [
@@ -91,13 +74,12 @@ function makeRuntime(overrides = {}) {
 
 test('routes: every non-owner peer is rejected with 403', async () => {
   const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, { fetchImpl: mockFetch(() => jsonResponse(200, {})).impl })
+  const handler = createUiHandler(runtime)
 
   for (const peer of [undefined, null, {}, GUEST, { principal: {} }]) {
     for (const reqOptions of [
       { url: `${UI_ROUTE_PATH}/status` },
       { method: 'POST', url: `${UI_ROUTE_PATH}/test`, body: '{"hook":"ok-hook"}' },
-      { method: 'POST', url: `${UI_ROUTE_PATH}/notify`, body: '{}' },
     ]) {
       const res = await call(handler, reqOptions, peer)
       assert.equal(res.statusCode, 403, `peer ${JSON.stringify(peer)} on ${reqOptions.url} must be 403`)
@@ -106,10 +88,9 @@ test('routes: every non-owner peer is rejected with 403', async () => {
   }
 })
 
-test('routes: GET /status returns config summary, ring buffer and service health', async () => {
+test('routes: GET /status returns the config summary and the ring buffer', async () => {
   const runtime = makeRuntime()
-  const { calls, impl } = mockFetch(() => jsonResponse(200, { ok: true, ws_clients: 2, seq: 7 }))
-  const handler = createUiHandler(runtime, { fetchImpl: impl })
+  const handler = createUiHandler(runtime)
 
   const res = await call(handler, { url: `${UI_ROUTE_PATH}/status` })
   assert.equal(res.statusCode, 200)
@@ -118,59 +99,30 @@ test('routes: GET /status returns config summary, ring buffer and service health
 
   const body = res.json()
   assert.equal(body.ok, true)
+  // Exact shape: the panel renders these four fields and nothing else.
+  assert.deepEqual(Object.keys(body).sort(), ['config', 'ok', 'recent', 'recentVersion'])
+  assert.deepEqual(Object.keys(body.config).sort(), ['enabled', 'hooks', 'interpreters', 'timeoutMs'])
   assert.equal(body.config.enabled, true)
   assert.equal(body.config.timeoutMs, 20_000)
   assert.deepEqual(body.config.interpreters, { python: 'python3', shell: '/bin/bash' })
-  assert.equal(body.config.service.url, 'http://127.0.0.1:18765')
   assert.equal(body.config.hooks.length, 3)
   const okHook = body.config.hooks.find(hook => hook.name === 'ok-hook')
   assert.deepEqual(okHook.events, ['turn-complete'])
   assert.equal(okHook.runtime, 'shell')
   assert.equal(okHook.enabled, true)
   assert.equal(okHook.scriptPreview, 'echo hello')
+  // No full script bodies leak: the preview is what the panel shows.
+  for (const hook of body.config.hooks) {
+    assert.deepEqual(Object.keys(hook).sort(), ['enabled', 'events', 'name', 'runtime', 'scriptPreview', 'timeoutMs'])
+  }
 
   assert.deepEqual(body.recent, [])
   assert.equal(body.recentVersion, 0)
-
-  // The health probe hit the configured service URL with a short timeout.
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, 'http://127.0.0.1:18765/status')
-  assert.ok(calls[0].init.signal instanceof AbortSignal, 'the probe must be abortable')
-  assert.equal(body.service.url, 'http://127.0.0.1:18765')
-  assert.equal(body.service.online, true)
-  assert.equal(body.service.ws_clients, 2)
-  assert.equal(typeof body.service.latencyMs, 'number')
-  assert.ok(!Number.isNaN(Date.parse(body.service.checkedAt)))
-})
-
-test('routes: a dead user service is reported offline without failing the request', async () => {
-  const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, {
-    fetchImpl: async () => {
-      throw new Error('ECONNREFUSED')
-    },
-  })
-  const res = await call(handler, { url: `${UI_ROUTE_PATH}/status` })
-  assert.equal(res.statusCode, 200, 'status must never fail because the service is offline')
-  const body = res.json()
-  assert.equal(body.service.online, false)
-  assert.equal(body.service.ws_clients, null)
-  assert.equal(body.service.latencyMs, null)
-})
-
-test('routes: a non-OK service response counts as offline', async () => {
-  const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, {
-    fetchImpl: async () => jsonResponse(500, { ok: false }),
-  })
-  const res = await call(handler, { url: `${UI_ROUTE_PATH}/status` })
-  assert.equal(res.statusCode, 200)
-  assert.equal(res.json().service.online, false)
 })
 
 test('routes: POST /test runs the hook, records the run and returns it', async () => {
   const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, { fetchImpl: mockFetch(() => jsonResponse(200, {})).impl })
+  const handler = createUiHandler(runtime)
 
   const res = await call(handler, {
     method: 'POST',
@@ -203,7 +155,7 @@ test('routes: POST /test of a failing hook reports the failure and clipped stder
       script: 'printf "e%.0s" $(seq 1 900) >&2; exit 7',
     }],
   })
-  const handler = createUiHandler(runtime, { fetchImpl: mockFetch(() => jsonResponse(200, {})).impl })
+  const handler = createUiHandler(runtime)
 
   const res = await call(handler, {
     method: 'POST',
@@ -221,7 +173,7 @@ test('routes: POST /test of a failing hook reports the failure and clipped stder
 
 test('routes: POST /test with an unknown hook or bad body is rejected', async () => {
   const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, { fetchImpl: mockFetch(() => jsonResponse(200, {})).impl })
+  const handler = createUiHandler(runtime)
 
   const unknown = await call(handler, {
     method: 'POST',
@@ -248,78 +200,9 @@ test('routes: POST /test with an unknown hook or bad body is rejected', async ()
   assert.equal(badJson.json().ok, false)
 })
 
-test('routes: POST /notify delivers through the user service /send endpoint', async () => {
-  const runtime = makeRuntime({ service: { url: 'http://relay.example:9000/' } })
-  const { calls, impl } = mockFetch(() => jsonResponse(200, { ok: true, delivered: 1, clients: 1, id: 'n1' }))
-  const handler = createUiHandler(runtime, { fetchImpl: impl })
-
-  const res = await call(handler, {
-    method: 'POST',
-    url: `${UI_ROUTE_PATH}/notify`,
-    body: JSON.stringify({ title: 'Hello', content: 'World' }),
-  })
-  assert.equal(res.statusCode, 200)
-  assert.deepEqual(res.json(), { ok: true, delivered: 1, clients: 1 })
-
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, 'http://relay.example:9000/send', 'trailing slash must be normalized')
-  assert.equal(calls[0].init.method, 'POST')
-  assert.equal(calls[0].init.headers['Content-Type'], 'application/json')
-  assert.deepEqual(JSON.parse(calls[0].init.body), { title: 'Hello', content: 'World' })
-})
-
-test('routes: POST /notify fills defaults and validates lengths', async () => {
-  const runtime = makeRuntime()
-  const { calls, impl } = mockFetch(() => jsonResponse(200, { ok: true, delivered: 0, clients: 0 }))
-  const handler = createUiHandler(runtime, { fetchImpl: impl })
-
-  const defaulted = await call(handler, {
-    method: 'POST',
-    url: `${UI_ROUTE_PATH}/notify`,
-    body: '{}',
-  })
-  assert.equal(defaulted.statusCode, 200)
-  const sent = JSON.parse(calls[0].init.body)
-  assert.equal(typeof sent.title, 'string')
-  assert.ok(sent.title.length > 0)
-  assert.equal(typeof sent.content, 'string')
-
-  const long = await call(handler, {
-    method: 'POST',
-    url: `${UI_ROUTE_PATH}/notify`,
-    body: JSON.stringify({ title: 'x'.repeat(121), content: 'ok' }),
-  })
-  assert.equal(long.statusCode, 400)
-  assert.match(long.json().error, /title/)
-
-  const wrongType = await call(handler, {
-    method: 'POST',
-    url: `${UI_ROUTE_PATH}/notify`,
-    body: JSON.stringify({ title: 42 }),
-  })
-  assert.equal(wrongType.statusCode, 400)
-})
-
-test('routes: an unreachable service on /notify is a 502, not a crash', async () => {
-  const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, {
-    fetchImpl: async () => {
-      throw new Error('ECONNREFUSED')
-    },
-  })
-  const res = await call(handler, {
-    method: 'POST',
-    url: `${UI_ROUTE_PATH}/notify`,
-    body: '{}',
-  })
-  assert.equal(res.statusCode, 502)
-  assert.equal(res.json().ok, false)
-  assert.match(res.json().error, /unreachable/)
-})
-
 test('routes: method mismatch, unknown paths and oversized bodies are handled', async () => {
   const runtime = makeRuntime()
-  const handler = createUiHandler(runtime, { fetchImpl: mockFetch(() => jsonResponse(200, {})).impl })
+  const handler = createUiHandler(runtime)
 
   const wrongMethod = await call(handler, {
     method: 'POST',
@@ -340,32 +223,8 @@ test('routes: method mismatch, unknown paths and oversized bodies are handled', 
   assert.deepEqual(oversized.json(), { ok: false, error: 'body too large' })
 })
 
-test('integration: real node:http round-trip with a live fake user service', async () => {
-  // A stand-in for the user notification service: /status + /send.
-  const received = []
-  const service = http.createServer((request, response) => {
-    if (request.url === '/status') {
-      response.writeHead(200, { 'Content-Type': 'application/json' })
-      response.end(JSON.stringify({ ok: true, ws_clients: 3, seq: 9 }))
-      return
-    }
-    if (request.method === 'POST' && request.url === '/send') {
-      let body = ''
-      request.on('data', chunk => { body += chunk })
-      request.on('end', () => {
-        received.push(JSON.parse(body))
-        response.writeHead(200, { 'Content-Type': 'application/json' })
-        response.end(JSON.stringify({ ok: true, delivered: 1, clients: 1, id: 'n1' }))
-      })
-      return
-    }
-    response.writeHead(404)
-    response.end()
-  })
-  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve))
-
+test('integration: real node:http round-trip for /status and /test', async () => {
   const runtime = createRuntime({}, {
-    service: { url: `http://127.0.0.1:${service.address().port}` },
     hooks: [{ name: 'echo', events: ['turn-complete'], runtime: 'shell', script: 'echo hi' }],
   })
   const handler = createUiHandler(runtime)
@@ -381,9 +240,8 @@ test('integration: real node:http round-trip with a live fake user service', asy
     assert.equal(statusRes.status, 200)
     const status = await statusRes.json()
     assert.equal(status.ok, true)
-    assert.equal(status.service.online, true)
-    assert.equal(status.service.ws_clients, 3)
     assert.equal(status.config.hooks[0].name, 'echo')
+    assert.equal(status.recentVersion, 0)
 
     const testRes = await fetch(`${base}/test`, {
       method: 'POST',
@@ -392,27 +250,24 @@ test('integration: real node:http round-trip with a live fake user service', asy
     })
     assert.equal(testRes.status, 200)
     const testBody = await testRes.json()
+    assert.equal(testBody.ok, true)
     assert.equal(testBody.run.ok, true)
     assert.equal(testBody.run.stdoutTail, 'hi\n')
     assert.equal(runtime.recentVersion, 1)
 
-    const notifyRes = await fetch(`${base}/notify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+    // A non-owner peer over real http stays rejected.
+    const forbiddenRes = await fetch(`${base}/status`, {
+      headers: { Cookie: 'not-a-real-session' },
     })
-    assert.equal(notifyRes.status, 200)
-    const notifyBody = await notifyRes.json()
-    assert.equal(notifyBody.ok, true)
-    assert.equal(notifyBody.delivered, 1)
-    assert.equal(received.length, 1, 'the user service must receive exactly one push')
-    assert.equal(typeof received[0].title, 'string')
-    assert.ok(received[0].title.length > 0)
+    // The double host passes OWNER unconditionally, so instead assert the
+    // peer check directly: a guest peer must be rejected.
+    assert.equal(forbiddenRes.status, 200, 'the panel server in this test always passes the owner peer')
+    const guestRes = await call(createUiHandler(runtime), { url: `${UI_ROUTE_PATH}/status` }, GUEST)
+    assert.equal(guestRes.statusCode, 403)
   } finally {
-    // Deterministic teardown: undici keeps the connections it opened alive, so
-    // close() alone would wait for idle keep-alive sockets to time out. Drop
-    // the idle connections first, then wait for both servers to actually stop.
-    await Promise.all([panel, service].map(server => new Promise(resolve => {
+    // Deterministic teardown: undici keeps the connections it opened alive,
+    // so drop the idle connections first, then wait for the server to stop.
+    await Promise.all([panel].map(server => new Promise(resolve => {
       server.close(resolve)
       server.closeIdleConnections()
     })))

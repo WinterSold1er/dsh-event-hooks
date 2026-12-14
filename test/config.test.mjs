@@ -11,9 +11,6 @@ test('normalizeConfig fills defaults', () => {
   assert.equal(config.timeoutMs, 20_000)
   assert.equal(config.includeSubagents, false)
   assert.deepEqual(config.hooks, [])
-  // 0.2.0 removed the push channel: no push/notify keys remain.
-  assert.equal(config.push, undefined)
-  assert.equal(config.notify, undefined)
 })
 
 test('normalizeConfig keeps explicit interpreters and environment', () => {
@@ -74,18 +71,4 @@ test('Config["~standard"].validate reports issues for an invalid config', () => 
     result.issues.some(issue => String(issue.message).includes('interpreters.python')),
     `issue message must mention interpreters.python, got: ${JSON.stringify(result.issues)}`,
   )
-})
-
-test('normalizeConfig defaults service.url to the local studio relay', () => {
-  const config = normalizeConfig({})
-  assert.deepEqual(config.service, { url: 'http://127.0.0.1:18765' })
-})
-
-test('normalizeConfig keeps an explicit service.url and rejects bad ones', () => {
-  const config = normalizeConfig({ service: { url: 'http://192.168.1.10:18765/' } })
-  assert.equal(config.service.url, 'http://192.168.1.10:18765/')
-  assert.throws(() => normalizeConfig({ service: { url: 'not a url' } }), /service\.url/)
-  assert.throws(() => normalizeConfig({ service: { url: 'ftp://example.com' } }), /service\.url/)
-  assert.throws(() => normalizeConfig({ service: { url: '   ' } }), /service\.url/)
-  assert.throws(() => normalizeConfig({ service: 'http://example.com' }), /service must be an object/)
 })

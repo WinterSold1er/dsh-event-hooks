@@ -8,8 +8,8 @@ import { UI_ROUTE_PATH } from '../lib/ui-routes.js'
 
 /**
  * Host-level tests without any server: a ctx double plus hooks that write
- * their stdin (or environment) into temp files. The plugin ships no network
- * surface since 0.2.0, so nothing is started, bound or torn down here.
+ * their stdin (or environment) into temp files. Nothing is started, bound or
+ * torn down here — the plugin only runs configured hooks.
  */
 
 /** A ctx double: collects handlers and records log lines. */
@@ -31,17 +31,17 @@ function fakeCtx() {
       handlers.get(name).push(fn)
       return () => {}
     },
-    inject(services, callback) {
-      injects.push({ services, callback })
+    inject(names, callback) {
+      injects.push({ names, callback })
       return () => {}
     },
   }
 }
 
 /** Drive one collected `ctx.inject` callback with a webServer double. */
-function driveInject(ctx, services, webCtx) {
-  const entry = ctx.injects.find(item => item.services.includes(services))
-  assert.ok(entry, `expected an ctx.inject registration for ${services}`)
+function driveInject(ctx, names, webCtx) {
+  const entry = ctx.injects.find(item => item.names.includes(names))
+  assert.ok(entry, `expected an ctx.inject registration for ${names}`)
   entry.callback(webCtx)
 }
 
@@ -373,12 +373,11 @@ test('regression: apply returns undefined and registers all three handlers', () 
   assert.equal(ctx.handlers.get('session/event')?.length, 1)
   assert.equal(ctx.handlers.get('user-questions/request')?.length, 1)
   assert.equal(ctx.handlers.get('approval/request')?.length, 1)
-  // No lifecycle effect is registered anymore: with the push server gone
-  // there is nothing to start or stop, and cordis drops ctx.on handlers when
-  // the plugin fiber is disposed.
+  // No lifecycle effect is registered: cordis drops ctx.on handlers when
+  // the plugin fiber is disposed, and there is no resource to start or stop.
 })
 
-test('apply: the panel routes register on webServer when the service exists', () => {
+test('apply: the panel routes register on webServer when the web server is present', () => {
   const ctx = fakeCtx()
   apply(ctx, { hooks: [{ name: 'x', events: ['turn-complete'], script: 'true' }] })
 
