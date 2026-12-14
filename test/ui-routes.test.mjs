@@ -409,7 +409,12 @@ test('integration: real node:http round-trip with a live fake user service', asy
     assert.equal(typeof received[0].title, 'string')
     assert.ok(received[0].title.length > 0)
   } finally {
-    panel.close()
-    service.close()
+    // Deterministic teardown: undici keeps the connections it opened alive, so
+    // close() alone would wait for idle keep-alive sockets to time out. Drop
+    // the idle connections first, then wait for both servers to actually stop.
+    await Promise.all([panel, service].map(server => new Promise(resolve => {
+      server.close(resolve)
+      server.closeIdleConnections()
+    })))
   }
 })
