@@ -1,51 +1,85 @@
-# DSH Web GUI · 「Event hooks / 事件钩子」设置面板: jury score (round 6)
+# dsh-event-hooks settings panel (Event hooks page): jury score
 
-Estimate, not affiliated with Awwwards. Independent critic (blind: screenshots + measurements only, no source/docs/old cards), from 14 evidence frames + `measurements.json` on 2026-12-14. Host-embedded settings panel (width-constrained, dual theme, 390 px mobile) — judged under the adapted brief: Design = typography/grid/whitespace/dual theme; Usability = 3 s orientation / empty state / code readability / action feedback / accessibility / mobile; Creativity = recognizable design language + signature details within host constraints; Content = events, execution code, configuration, recent runs clear and credible.
+Estimate, not affiliated with Awwwards. Independent blind critic (critic-13), evidence-only:
+25 frames in `/tmp/dsh-ui-final10/shots/` + `measurements.json` (83/83 checks pass), 2026-12-14.
+No source, no design docs, no earlier scorecards read. Host-embedded settings panel, so the
+rubric is adapted per the brief: Content = "are events / running code / config method / recent
+runs clear and credible"; Creativity = "does a recognizable design language and signature
+details form inside host constraints"; Design = typography / grid / whitespace / dual theme;
+Usability = 3-second orientation / empty states / code readability / interaction feedback /
+accessibility / mobile layout.
 
-**The idea, as read from the screen:** a signal board for your DSH — seven lifecycle events stream through a live HOOKS → EXECUTOR diagram into your own Python/shell code, with status, working config examples and run results on one page.
+**The idea, as read from the screen:** a signal desk for the harness — DSH events are cables
+that plug into hooks, hooks execute on an executor, and every run leaves a trace on a mono
+signal tape; an instrument panel for automation, not a settings form.
 
-**Critic overall: 8.0** (0.4 Design + 0.3 Usability + 0.2 Creativity + 0.1 Content, strict scale)
+**Critic overall: 8.2** (0.4 Design + 0.3 Usability + 0.2 Creativity + 0.1 Content, strict scale)
 
 | Criterion | Score | Evidence |
 |---|---|---|
-| Design (40%) | 8.0 | `desktop-default.png`: consistent card system, oversized KPI numerals as typographic anchors (0 钩子 / 0 运行·近 50 次 / 0 事件·共 7 个 / — 成功率), monospace uppercase HOOKS/EXECUTOR nodes, chip pills, dashed empty-state box, green status pill. `desktop-light.png`: light theme fully at parity — diagram, cards and chips all re-tokenized, nothing broken. `mobile-default.png`/`mobile-scrolled.png`: composed at 390 px (horizontal tab strip, 2×2 KPI, vertical diagram). Details designed: 复制 hover border (pixel-diff config-section↔hover-ghost, bbox (507,80,545,107)), focus treatment on 运行测试 (focus↔hook-code-expanded diff bbox (460,1,530,28)). Deductions: diagram event labels at 9 px (`measurements.signal_readability.sig_label_font_px: 9`) — smallest type on the page sits on the signature element; card stacking rhythm is uniform. |
-| Usability (30%) | 8.0 | 3 s orientation: header states purpose ("当 DSH 事件发生时运行 Python 或 shell 代码") + status pill + diagram in one view (`desktop-default.png`). Empty state: dashed "尚未配置钩子 —— 请在 cordis.patch.yml 中添加。" plus 未配置 ×7 in the event map (`event-code-map.png`). Code readability: monospace, 4-line collapse with 收起代码 toggle (`hook-code-expanded.png`; `checks.hook-code-collapsed-4-lines` lines:5 → `hook-code-expanded` lines:6). Action feedback: `run-test.png` shows 成功 · 退出码 0 · 31 ms + captured stdout "logged test", and the EXECUTOR node flips 空闲→成功 (`checks.executor-injected`). Accessibility: axe 0 violations dark+light, WCAG+best-practice (`checks.axe-*`), contrast 10.42, reduced motion 0 animations with page complete (`checks.reduced-motion-no-animations`; `reduced-motion.png` ≈ default, panel diff 0.07% in sidebar only). Mobile: scrollWidth=clientWidth=390, smallTargets [] (`checks.mobile-*`). Deductions: primary hover unverified (see fix 1); code lines clip mid-token at 390 px with no scroll cue (`mobile-scrolled.png`, curl line cut at "${DSI). |
-| Creativity (20%) | 8.0 | The signal-board concept is specific to the subject and stateful, not decorative: idle breathing is real and measured (`signal-idle.png` ↔ `signal-idle-1s.png` pixel-diff 1.16% across the diagram; `checks.signal-idle-breathing` 16 running animations), it stops dead under reduced motion (`checks.reduced-motion-no-animations` anims []), re-composes vertically at 390 px (`checks.mobile-vertical-viewbox` "0 0 230 252"), and updates on run (HOOKS 0→1, EXECUTOR 空闲→成功, `checks.executor-injected`). The monospace-uppercase signal language carries into KPI numerals, event chips and node boxes — recognizable from a crop, within host constraints. Deduction: the concept drives the diagram + accents but the surrounding page remains conventional stacked cards. |
-| Content (10%) | 8.0 | Events are specific and explained: 7 named events each with a plain-Chinese gloss ("回合被取消（payload 带 cancelKind）", "某一步达到输出 token 上限" — `desktop-scrolled.png` top). Execution code is honest and real: two YAML examples with actual curl/python scripts and candid comments ("插件只在事件发生时运行它；它不内置、也不感知该端点") + 复制 actions (`config-section.png`, `hover-ghost.png`). Configuration path is explicit: cordis.patch.yml 'hooks:', interpreters /usr/bin/python3 · /bin/bash with the exact yml keys to change (`desktop-default.png`). Credibility: honest empty data (— 成功率, 未配置 ×7) and a real run verdict with exit code/duration/stdout (`run-test.png`). Deduction: no standalone 最近执行 history section appears in any frame — run evidence exists only inline in the hook card. |
+| Design (40%) | 8.2 | `desktop-default.png` + `desktop-default-light.png`: one composed instrument language in both themes — layered hairline cards, 38px primary numeral vs 22px secondary readouts (`measurements.overview_tile`: 38/22, three readouts 3/7 · 10 · 100%), mono square-dot kickers 01–04 (`kickers`: 5×H3, mono, numbers aria-hidden), event→code grid on a 210/306px ratio (`event_code_map.columns`), sparkline timeline close-up `recent-runs-timeline.png` with mono timestamps + square-ended bars. Every detail designed: hover pairs (`h-*`), skip chip (`focus-skip.png`), empty captions (`caption-zero-runs.png` "尚无运行", `未配置` rows), dialog as bottom sheet (`dialog-390.png`). Held below 8.5 by the desktop wire fan (`desktop-default.png`: loose scribbled cable bundle, noisier than the clean mobile bus) and the near-invisible timeline rail at 1x. |
+| Usability (30%) | 8.4 | Orientation in <3s: header states the job ("当 DSH 事件发生时运行 Python 或 shell 代码") + live status pill, tile gives the numbers (`desktop-default.png`). Feedback on every action: run-test spinner "运行中…" (`run-test-running.png`), success verdict "成功 · 退出码 0 · 97 MS" (`run-test-success.png`, real run), failure verdict with output pane (`run-test-failure.png`), copy "已复制" + polite live region (`copy-success.png`, `interactions.copy.live`). Accessibility complete: skip link first and visible (`focus-first.png`, `focus-skip.png`), dialog focus trap 8 forwards / 3 backwards, Esc restores (`dialog_focus_trap`), axe 0 WCAG + 0 best-practice in dark/light/mobile/dialog (`axe`), reduced motion 0 animations (`reduced-motion.png`), contrast measured direct (dark 15.03/10.42, light ≥4.5 all targets incl. fail carrier 6.89). Mobile composed, not squished: row-anchored bus (`signal-map-mobile.png`), no overflow (`mobile_bus.docScrollWidth` 390), tap min 27px (`mobile_390.tap_targets`), code wraps ≤2 lines, timeline track 40px. Not 9: no FPS evidence for this panel and the desktop "+4 unwired" fold is text-only with no connection affordance. |
+| Creativity (20%) | 8.0 | The signal-desk concept drives layout, motion and the signature moment inside host constraints: the events→HOOKS→EXECUTOR map (`desktop-default.png`), the mobile bus redesign where every wire leaves its own row edge into one fixed-x trunk (`signal-map-mobile.png`, `mobile_bus.stubsFromRowEdge`), idle breathing 6 animations (`signal_map.breathingAnimations`), and the signature tape: sparkline bars + carrier dots + one mono uppercase verdict line (`recent-runs-timeline.png`, `timeline` fields). A crop of any section is recognizable: mono data type, square-dot kickers, hairline rails, carrier dot. The "+4 unwired" fold and the 01–04 kickers are signature details, not template tropes. Below 8.5 because the desktop wire treatment undercuts the bus language the mobile view proves (see fix 1). |
+| Content (10%) | 8.0 | Real, specific, credible: event dictionary explains all 7 events in plain Chinese ("回合正常结束，智能体在等你。" etc., `desktop-scrolled.png`); config dialog gives two honest examples and states what the plugin does not do ("它不内置、也不感知该端点", `dialog-desktop.png`); interpreter line names the exact cordis.patch.yml keys (`desktop-default.png`); recent runs are real data (9/9 ok, `real_status`), verdicts show real exit codes and durations; zero-runs branch handled (`caption-zero-runs.png`). No placeholders anywhere. |
 
 | Developer | Score | Evidence |
 |---|---|---|
-| Semantics/SEO | 6.0 | No audit/heading/landmark evidence in the provided set (no audit.txt, no report.json). Only semantic signal: axe WCAG 0 violations both themes (accessible names/roles). Starts at 6, no evidence to earn more. |
-| Animations/Transitions | 7.0 | Idle breathing proven (`signal-idle` pair diff 1.16%, 16 running anims), reduced-motion halt proven (anims []), 复制 ghost hover border change proven (pair diff). Primary 运行测试 hover unverified: `hover-primary.png` is byte-identical to `focus.png` (sha256 2c1ee6c6…, 0 px diff) — no rest-vs-hover baseline pair. |
-| Accessibility | 7.5 | axe 0/0 dark+light, WCAG+best-practice (light incomplete 1, noted); contrast 10.42 for code and pill text; reduced motion: nothing moving, page complete; mobile smallTargets []. Focus treatment confirmed on one stop only (运行测试 button region differs from expanded baseline); no evidence of focus-visible on all stops (复制, 收起代码, tabs, 打开配置文件) or a first focus stop into the panel. |
-| WPO | 6.0 | `measurements.json` carries no vitals/loader/FPS fields (embedded panel; stills + DOM probes only). `console_errors: []` is the only performance-adjacent signal. Starts at 6. |
-| Responsive | 8.0 | `checks.mobile-no-overflow` scrollWidth 390 = clientWidth 390; `checks.mobile-touch-targets` smallTargets []; `checks.mobile-vertical-viewbox` composed vertical diagram; `mobile-default.png`/`mobile-scrolled.png` read as designed (tab strip, stacked cards), not squished. Minor: code-block clip without scroll cue at 390 px. |
-| Markup/Meta-data | 6.0 | Host shell supplies meta; no panel-level audit evidence in the set. Starts at 6. |
+| Semantics/SEO | 7.5 | Panel title is an h2 on mount, kickers are h3 (`focus.title_on_mount`, `kickers.headingTags`), skip link activates `#eh-main` (`focus.skip_activation`), decorative numbering aria-hidden (`kickers.numsHidden`). No audit file for this embedded view (no crawlable page), h1/SEO surface belongs to the host — nothing to earn an 8, nothing broken. |
+| Animations/Transitions | 8.0 | Hover answers in the site's own motion, not color-only: primary = 1px lift + 1.5px ring + fill step (`interactions.hover_primary.transform` matrix -1px, boxShadow ring); ghost = underline sweep ::after scaleX 0→1 + border (`hover-ghost*.png`). Idle breathing present; reduced motion freezes everything (`reduced_motion.runningAnimationsPanel` 0). Dialog sheet fades at scroll end (`dialog_fade_390`). |
+| Accessibility | 8.5 | axe 0 violations (WCAG + best practice) in dark, light, mobile and dialog contexts; SVG `<text>` color-contrast incomplete is a disclosed axe-core 4.14 limitation with labels measured directly (dark 15.03/10.42, light checks all ≥4.5); skip link first + visible; focus trap + Esc; polite live region for copy and verdict announcements. Not 9: hiddenText under reduced motion not separately measured. |
+| WPO | 7.5 | Panel mounts in 510ms (`perf.panelMountMs`, check <3s); CLS attributable to the panel 0.0078 (raw 0.1106 is host composer-seat, attributed per-source in `perf.cls_shift_sources`); console errors 0. No loader (embedded), JS bundle size not measured in this evidence set — the missing size figure caps the row. |
+| Responsive | 8.5 | 390px composed: one-row tile (`mobile-default.png`), vertical bus map with full-width rails and no horizontal overflow (`mobile_bus`), tap targets ≥24 (min 27), timeline 40px track continuous (`mobile_timeline`), dialog becomes a bottom sheet with scroll fade (`dialog-390.png`, `dialog_fade_390`). |
+| Markup/Meta-data | 7.0 | Accessible names and aria-hidden decoration verified in-panel; OG/twitter/meta/404 are host-scope with no audit artifact for this view — no evidence to score above 7, no defect seen. |
 
 ## Strengths
-- Dual theme is true parity, not an afterthought: `desktop-light.png` re-tokenizes diagram, cards, chips and code blocks cleanly; axe 0/0 in both themes.
-- The diagram is a living element with honest states: breathes at idle, freezes under reduced motion, flips 空闲→成功 after a real run with exit code, duration and captured stdout.
-- Empty state is designed and instructive everywhere (dashed box with the exact next step; 未配置 ×7; — for unknown success rate) — no fake data.
-- Accessibility measured, not claimed: 10.42 contrast, 0 axe violations, 0 animations under reduced motion, no small touch targets.
+
+- One language carried through every section and both themes: mono data type, hairline
+  cards, square-dot kickers, carrier dots — recognizable from a crop.
+- The mobile bus (`signal-map-mobile.png`) is the strongest composition in the set: every wire
+  row-anchored, trunk enters the HOOKS rail vertically, no dead zone.
+- Feedback is complete and honest: spinner → verdict → output, live regions, copy
+  confirmation, zero-runs caption, failure branch all present and measured.
+- Accessibility is measured, not claimed: axe 0 in four contexts, contrast direct-measured
+  with the SVG limitation disclosed.
 
 ## Fixes, most score first
-1. [Usability / Animations] `hover-primary.png` is byte-identical to `focus.png` (sha256 2c1ee6c6…, 0 px changed): there is no rest-vs-hover evidence that the primary 运行测试 target answers to the pointer. Give it a distinct hover treatment in the panel's own motion language (e.g. background lift + 1 px translate or a stream-glow on the diagram edge) and re-shoot the pair against a true rest baseline.
-2. [Usability] `mobile-scrolled.png`: YAML code lines clip mid-token at the right viewport edge (the curl line cuts at `${DSI`) with no affordance that the block scrolls. Add an edge fade/gradient or a visible scroll hint on code blocks at 390 px.
-3. [Design] `measurements.signal_readability.sig_label_font_px: 9`: the 9 px event labels are the smallest text on the page and they sit on the signature element. Raise to ≥11 px (scale with the vertical viewBox on mobile) while keeping the measured 10.42 contrast.
-4. [Content / Usability] No 最近执行 history section is visible in any frame; the data clearly exists (run-test verdict + stdout). Once runs accumulate, show a compact recent-runs list (time · hook · exit code · duration) so the panel's "recent runs" promise is visible on screen, not only inline.
-5. [Accessibility] Focus evidence covers only the 运行测试 stop (focus↔hook-code-expanded diff bbox (460,1,530,28)). Verify focus-visible rings on every stop (复制, 收起代码, settings tabs, 打开配置文件) and make the first Tab stop land inside the panel.
+
+1. [Design + Creativity] `desktop-default.png`: the desktop signal map renders the wires as a
+   loose scribbled cable fan; it is the one uncomposed element and it contradicts the clean
+   row-anchored bus the mobile view proves (`signal-map-mobile.png`). Rebuild desktop wires as
+   the same bus: stub from each event row's right edge into one fixed-x trunk entering the
+   HOOKS rail vertically.
+2. [Usability] `recent-runs-timeline.png` + `desktop-scrolled.png`: the hairline rail that
+   carries row continuity is nearly invisible at 1x (continuity is measured 0 gaps, but the
+   eye can't see it). Raise the rail alpha ~10% so the rail reads as a continuous tape without
+   instrumentation.
+3. [Usability + Design] `desktop-default.png`: the folded "+4 unwired" is dim text only on
+   desktop, while mobile gives it a dotted stub (`signal-map-mobile.png`). Give the desktop
+   fold the same dotted stub into the trunk so unwired events stay connected to the bus.
+4. [Design] `desktop-default.png`: the "rest" frame was captured with a focus ring on
+   配置说明; capture rest frames unfocused (the focus style itself is good, `focus-skip.png`).
+5. [Content] Two run windows are shown without a clarifier: tile says "近 50 次运行" while the
+   timeline header says "近 10 次运行" (`desktop-default.png` vs `recent-runs-timeline.png`).
+   Add a one-line caption under the timeline header or align the windows.
 
 ## Measured
-- axe: dark WCAG 0 / best-practice 0; light WCAG 0 (incomplete 1) / best-practice 0 (`checks.axe-*`, `axe_wcag`, `axe_best_practice`).
-- Contrast: code_text 10.42, pill_text 10.42; signal label contrast 10.42 at 9 px (`contrast_dark`, `signal_readability`).
-- Mobile 390: scrollWidth 390 = clientWidth 390 (no overflow); smallTargets []; vertical diagram viewBox "0 0 230 252" (`checks.mobile-*`).
-- Reduced motion: 0 running animations, page complete (`checks.reduced-motion-no-animations`; frame diff vs default confined to sidebar, 0.07%).
-- Idle motion: 16 running animations; `signal-idle` ↔ `signal-idle-1s` pixel diff 1.16% over the diagram.
-- Hover/focus pixel diffs: 复制 ghost border change 0.10% (bbox (507,80,545,107)); 运行测试 focus-region change 0.22% (bbox (460,1,530,28)); hover-primary vs focus 0.00% (identical frames — see fix 1).
-- Run feedback: "成功 退出码 0 · 31 ms" + stdout "logged test" (`checks.run-test-verdict`); executor injected "python | 成功" (`checks.executor-injected`).
-- Integrity: console_errors []; dangling control refs []; KPI font sizes unmeasured (null — no evidence claimed).
-- Not in evidence, not scored: LCP/CLS/FPS/loader (no vitals fields for this embedded panel), heading/landmark audit, page transitions.
 
-Not scored: anything stills can't show (how motion feels, sound).
+- Perf: panel mount 510ms; CLS raw 0.1106 with panel-attributable 0.0078 (host composer-seat
+  dominates the rest); console_errors 0.
+- Accessibility: axe WCAG 0 + best-practice 0 in dark / light / mobile / dialog; 1 incomplete
+  (SVG `<text>` color-contrast, axe-core 4.14 known limitation, disclosed; labels direct-
+  measured dark 15.03 / 10.42, light all ≥4.5); reduced motion 0 running animations; focus
+  trap 8/3 with Esc restore; skip link first tab stop, visible.
+- Mobile 390: no horizontal overflow (docScrollWidth 390), tap min side 27px, code clamp 2
+  lines, timeline track 40px, rails continuous (9 gaps = 0).
+- Interactions: primary hover = lift + ring + fill (transform matrix -1px, ring 1.5px); ghost
+  hover = underline sweep + border; copy → "已复制" + polite live region.
+- QA: 83/83 checks pass; one REAL run-test click produced the success verdict and the timeline
+  bar ratio was measured against the live ring buffer; failure and zero-runs branches are
+  injected and disclosed in `measurements.json`.
+- Theme: user preference untouched (`theme_policy.all_system` true); light frames come from
+  browser colorScheme only.
+
+Not scored: anything stills can't show (how motion feels, sound, real-device FPS).
 
 VERDICT: PASS

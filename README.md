@@ -21,8 +21,9 @@ The plugin renders a panel inside the DSH Web GUI — no separate web page:
   each hook's code visible (first lines by default, expandable) and an inline
   **Run test** result, an Event → code map (which hooks handle which event,
   with the script's first line), the recent-run timeline (last 50, from the
-  in-memory ring buffer), the event dictionary, and a Configuration section
-  with copyable hook examples.
+  in-memory ring buffer), the event dictionary, and a **How to configure**
+  (配置说明) dialog — opened from the Hooks heading — holding the copyable
+  hook examples; the home page itself shows no example code.
 - All panel data flows over owner-only routes (`peer.principal.kind ===
   'owner'`, otherwise 403); the browser calls them same-origin with its
   session cookie.
@@ -38,13 +39,19 @@ The plugin renders a panel inside the DSH Web GUI — no separate web page:
 - `lib/ui-routes.js` — owner-only JSON routes for the panel
   (`/plugin/event-hooks`: status / test).
 - `test/` — `node --test` suite: `config.test.mjs`, `executor.test.mjs`,
-  `host.test.mjs`, `text.test.mjs`, `ui-routes.test.mjs`, `client.test.mjs`.
+  `host.test.mjs`, `text.test.mjs`, `ui-routes.test.mjs`, `client.test.mjs`,
+  `patch.test.mjs` (the shipped `cordis.patch.yml` must stay loadable by the
+  real `normalizeConfig`).
 
 ## Install
 
 Install the directory as a local bundle (DSH **Plugins** → **Add plugin**, or
 `plugin_manager` `install_bundle` with this absolute path). The bundle patch
-inserts the `event-hooks` row with working defaults.
+inserts the `event-hooks` row with working defaults: one enabled
+`forward-events` hook (python) that POSTs each event as JSON to
+`http://127.0.0.1:18765/send` — a local service **you** run yourself; the
+plugin neither provides nor starts it, and a failing hook never affects DSH.
+Replace or extend `hooks:` in `cordis.patch.yml` with your own code.
 
 ## Verify
 
@@ -55,9 +62,9 @@ node --test test/
 ## QA evidence
 
 Independent blind jury review of the built-in Settings panel (evidence-only,
-fresh critic, no code access): **8.0/10** — Design 8.0 / Usability 8.0 /
-Creativity 8.0 / Content 8.0, PASS. Full scorecard with per-criterion
-evidence: [`docs/qa/scorecard.md`](docs/qa/scorecard.md).
+fresh critic, no code access, round 10): **8.20/10** — Design 8.2 /
+Usability 8.4 / Creativity 8.0 / Content 8.0, PASS. Full scorecard with
+per-criterion evidence: [`docs/qa/scorecard.md`](docs/qa/scorecard.md).
 
 ## Hook examples (your code)
 

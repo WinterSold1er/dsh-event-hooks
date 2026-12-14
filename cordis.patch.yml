@@ -1,10 +1,10 @@
 # Event hooks: run Python or shell code when a DSH event happens.
 #
-# Hooks are your own code: every event can run any number of scripts (the
-# event payload arrives on stdin plus DSH_* environment variables). Whatever
-# a hook talks to — an endpoint, a service, a log file — is yours; the
-# plugin only runs the script when an event fires. Add yours under `hooks:`
-# below.
+# Hooks are YOUR configured code: the entry below forwards events to a
+# local service YOU run yourself (http://127.0.0.1:18765/send). The
+# plugin does not provide, start, or know about that service — change the
+# script to any command to deliver events however you like. A failing
+# hook never affects DSH. Add more entries under `hooks:` below.
 - insert:
     - id: event-hooks
       name: dsh-event-hooks
@@ -13,30 +13,56 @@
         interpreters:
           python: /usr/bin/python3
           shell: /bin/bash
-        hooks: []
-        # To add hooks, REPLACE the `hooks: []` line above with the block
-        # below (strip the leading '# ' from every line). Do not uncomment
-        # only the list items — `hooks: []` would still be present and the
-        # YAML would be invalid.
-        # hooks:
-        #   # User-side example: forward the event to your own local
-        #   # endpoint — a service you run yourself. The plugin does not
-        #   # provide, start, or know about that endpoint.
-        #   - name: forward-event
-        #     events: [turn-complete, needs-input]
-        #     runtime: shell
-        #     timeoutMs: 5000
-        #     script: |
-        #       curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
-        #         -H 'Content-Type: application/json' \
-        #         -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
-        #   # Generic example: pure local work, no network involved.
-        #   - name: log-turns
-        #     events: [turn-complete]
-        #     runtime: python
-        #     timeoutMs: 5000
-        #     script: |
-        #       import json, sys
-        #       payload = json.load(sys.stdin)
-        #       with open('/tmp/dsh-hooks.log', 'a', encoding='utf-8') as fh:
-        #           fh.write(json.dumps(payload, ensure_ascii=False) + '\n')
+        hooks:
+          # Your own code, forwarded to your own local service.
+          - name: forward-events
+            events: [turn-complete, needs-input, needs-approval]
+            runtime: python
+            timeoutMs: 8000
+            script: |
+              import json, os, sys
+              import urllib.request
+
+              try:
+                  event = os.environ.get('DSH_EVENT', '')
+                  summary = os.environ.get('DSH_SUMMARY', '')
+                  cwd = os.environ.get('DSH_SESSION_CWD', '')
+                  turn = os.environ.get('DSH_TURN', '')
+
+                  short_names = {
+                      'turn-complete': '回合完成',
+                      'needs-input': '需要输入',
+                      'needs-approval': '需要审批',
+                  }
+                  title = 'DSH · ' + short_names.get(event, event or '事件')
+
+                  content = summary
+                  if not content:
+                      content = cwd
+                      if turn:
+                          content = f'{content} · 第 {turn} 轮' if content else f'第 {turn} 轮'
+                      if not content:
+                          content = event or 'DSH 事件'
+
+                  request = urllib.request.Request(
+                      'http://127.0.0.1:18765/send',
+                      data=json.dumps({'title': title, 'content': content}).encode('utf-8'),
+                      headers={'Content-Type': 'application/json'},
+                      method='POST',
+                  )
+                  with urllib.request.urlopen(request, timeout=3) as response:
+                      response.read()
+              except Exception:
+                  pass  # a failing hook must never affect DSH
+              sys.exit(0)
+          # Add more hooks here: each entry needs name, events, runtime
+          # (python or shell) and script or file. Example — pure local
+          # work, no network involved:
+          # - name: log-turns
+          #   events: [turn-complete]
+          #   runtime: python
+          #   timeoutMs: 5000
+          #   script: |
+          #     import json, sys
+          #     with open('/tmp/dsh-hooks.log', 'a', encoding='utf-8') as fh:
+          #         fh.write(json.dumps(json.load(sys.stdin), ensure_ascii=False) + '\n')

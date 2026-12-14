@@ -29,14 +29,23 @@ window.__ModuleLoader__.load({
     ]
 
     // Signal-map geometry in SVG user units. One semantic model, two
-    // layouts: SIG is the desktop horizontal map (seven event rows fan into
-    // a junction at x=194, a trunk runs through the HOOKS node, one link
-    // reaches the EXECUTOR node); SIGV is the ≤480px vertical compact map —
-    // the same seven ticks fan downward into a junction, then HOOKS and
-    // EXECUTOR stack vertically so nothing ever clips on a mobile screen.
+    // layouts: SIG is the desktop horizontal map (configured event rows fan
+    // into a junction, a trunk runs through the HOOKS node, one link reaches
+    // the EXECUTOR node); SIGV is the ≤480px vertical compact map — the same
+    // ticks run straight out of their own row's right edge into ONE fixed-x
+    // vertical trunk that enters the HOOKS rail vertically, then EXECUTOR
+    // stacks below. Row positions are
+    // DERIVED, not fixed arrays: only configured events get their own row,
+    // and every unconfigured event collapses into ONE "+n unwired" row (the
+    // fan never draws dead wires). midY / junctionY follow the row block, so
+    // the nodes stay centered whatever the configured count is.
     const SIG = {
-      rows: [12, 27, 42, 57, 72, 87, 102],
-      midY: 57,
+      row0: 12,
+      rowStep: 15,
+      // midY clamp keeps HOOKS (midY±20) and EXECUTOR (midY±24) inside the
+      // viewBox for any row count, including a single-row fan.
+      minMid: 28,
+      maxMid: 86,
       tickX: 3,
       labelX: 12,
       // lineX leaves room for the longest label (turn-max-tokens, 15 chars)
@@ -44,8 +53,8 @@ window.__ModuleLoader__.load({
       // monospace fallback (0.65em advance): 12 + 15×0.69×14.5 ≈ 162 < 166.
       lineX: 166,
       junctionX: 194,
-      hooks: { x: 224, y: 37, w: 100, h: 40 },
-      executor: { x: 424, y: 33, w: 112, h: 48 },
+      hooks: { x: 224, w: 100, h: 40 },
+      executor: { x: 424, w: 112, h: 48 },
       capDy: 15.5,
       countDy: 32,
       execCapDy: 14,
@@ -53,20 +62,27 @@ window.__ModuleLoader__.load({
       execLine3Dy: 41,
     }
     const SIGV = {
-      rows: [10, 30, 50, 70, 90, 110, 130],
+      row0: 14,
+      rowStep: 18,
       tickX: 8,
-      labelX: 18,
-      wireX: 132,
-      junctionX: 170,
-      junctionY: 150,
-      hooks: { x: 120, y: 162, w: 100, h: 34 },
-      executor: { x: 120, y: 204, w: 100, h: 44 },
+      labelX: 20,
+      // Bus geometry: every wire leaves the RIGHT EDGE of its own row
+      // (rowEndX, at row-height centre) and joins ONE fixed-x vertical trunk
+      // (trunkX); the trunk then enters the HOOKS rail vertically. No wire
+      // ever starts in empty space and the right half is never blank.
+      // rowEndX clears the longest label (turn-max-tokens, 15 chars) at the
+      // 11px label size even with a wide mono fallback: 20 + 15×0.69×11 ≈ 134 < 146.
+      rowEndX: 146,
+      trunkX: 188,
+      // Full-width rails: the trunk lands on the HOOKS rail's top edge, so
+      // the rail spans the whole row block — no corner of the map dies.
+      hooks: { x: 8, w: 224, h: 34 },
+      executor: { x: 8, w: 224, h: 44 },
       capDy: 14,
       countDy: 29,
       execCapDy: 14,
       execLine2Dy: 28,
       execLine3Dy: 39,
-      endY: 248,
     }
 
     // ------------------------------------------------------------------
@@ -81,13 +97,14 @@ window.__ModuleLoader__.load({
       retry: 'Retry',
       hooksCount: '{n} hooks',
       overviewLabel: 'Overview',
-      runsStat: 'Runs · last {n}',
-      eventsStat: 'Events · of {n}',
       successStat: 'Success rate',
+      // The success-rate cell shows an em dash with no runs recorded; the
+      // caption says why instead of leaving a bare dash on screen.
+      noRunsYet: 'no runs yet',
       runsLabel: 'last {n} runs',
       interpretersLabel: 'Interpreters',
       hooksHeading: 'Hooks',
-      hooksEmpty: 'No hooks configured — add one in cordis.patch.yml.',
+      hooksEmpty: 'No hooks configured yet — open “How to configure” in the Hooks heading for examples, then add a hook under `hooks:` in cordis.patch.yml.',
       runTest: 'Run test',
       running: 'Running…',
       disabledTag: 'disabled',
@@ -101,15 +118,18 @@ window.__ModuleLoader__.load({
       recentHeading: 'Recent runs',
       // The empty state must only point at controls that actually exist on
       // screen: with zero hooks there is no Run test button yet, so the
-      // no-hooks variant points at the copyable configuration examples
-      // instead and never quotes a button that is not rendered.
-      recentEmptyNoHooks: 'Nothing recorded yet. Runs only come from hooks — copy one of the examples under Configuration below into cordis.patch.yml; every fired run and test run will be logged here.',
+      // no-hooks variant points at the “How to configure” dialog trigger
+      // in the Hooks heading instead, and never quotes a control that is
+      // not rendered.
+      recentEmptyNoHooks: 'Nothing recorded yet. Runs only come from hooks — open “How to configure” (Hooks heading) for copyable examples, put one into cordis.patch.yml; every fired run and test run will be logged here.',
       recentEmptyWithHooks: 'Nothing recorded yet. Use Run test on a hook in the Hooks list above, or wait for a matching event — runs appear here.',
       showOutput: 'Show output',
       hideOutput: 'Hide output',
       dictionaryHeading: 'Event dictionary',
       configHeading: 'Configuration',
-      configNote: 'Every hook is your own code: the plugin only runs it when an event fires. Hooks are declared under `hooks:` in cordis.patch.yml — copy an example below and adapt it:',
+      configHelpTrigger: 'How to configure',
+      close: 'Close',
+      configNote: 'Every hook is your own code: the plugin only runs it when an event fires. Add hooks under `hooks:` in cordis.patch.yml — copy an example and adapt it:',
       viewFullCode: 'View full code',
       collapseCode: 'Collapse code',
       eventCodeMapHeading: 'Event → code',
@@ -121,6 +141,12 @@ window.__ModuleLoader__.load({
       exampleLogCode: '# Generic example — pure local work, no network involved.\nhooks:\n  - name: log-turns\n    events: [turn-complete]\n    runtime: python\n    timeoutMs: 5000\n    script: |\n      import json, sys\n      payload = json.load(sys.stdin)\n      with open(\'/tmp/dsh-hooks.log\', \'a\', encoding=\'utf-8\') as fh:\n          fh.write(json.dumps(payload, ensure_ascii=False) + \'\\n\')',
       copy: 'Copy',
       copied: 'Copied',
+      // Copy feedback: the button label itself is the accessible name; these
+      // two strings feed the polite live region beside it, and copyFailed is
+      // the visible fallback label when every clipboard path failed.
+      copyFailed: 'Copy failed',
+      copiedAnnounce: 'Copied to clipboard.',
+      copyFailedAnnounce: 'Copy failed — select the code and copy it manually.',
       loadFailed: 'Could not load panel data.',
       refresh: 'Refresh',
       interpreterHint: 'Set interpreters.python / interpreters.shell in cordis.patch.yml',
@@ -135,6 +161,15 @@ window.__ModuleLoader__.load({
       lastRunNone: 'none yet',
       evConfigured: '{event} · configured',
       evUnconfigured: '{event} · not configured',
+      // Focus management: the panel's first focusable element is a skip link
+      // that jumps past the head to the main content container.
+      skipToMain: 'Skip to main content',
+      // Instrument-tile secondary readout label (configured event count).
+      eventsCoverLabel: 'Events covered',
+      // Signal map: every unconfigured event collapses into ONE row instead
+      // of drawing a dead dashed wire per event.
+      unwired: '+{n} unwired',
+      unwiredRowTitle: '{n} event types are not wired to any hook: {events}.',
       hooksNodeTitle: 'Hooks node · {n} hooks configured',
       executorNodeTitle: 'Executor node · {runtimes} · last run {status}',
       executorIdle: 'idle',
@@ -159,13 +194,12 @@ window.__ModuleLoader__.load({
       retry: '重试',
       hooksCount: '{n} 个钩子',
       overviewLabel: '概览',
-      runsStat: '运行 · 近 {n} 次',
-      eventsStat: '事件 · 共 {n} 个',
       successStat: '成功率',
+      noRunsYet: '尚无运行',
       runsLabel: '近 {n} 次运行',
       interpretersLabel: '解释器',
       hooksHeading: '钩子',
-      hooksEmpty: '尚未配置钩子 —— 请在 cordis.patch.yml 中添加。',
+      hooksEmpty: '尚未配置钩子——点「钩子」标题旁的「配置说明」查看示例，然后在 cordis.patch.yml 的 hooks: 下添加。',
       runTest: '运行测试',
       running: '运行中…',
       disabledTag: '已停用',
@@ -178,14 +212,16 @@ window.__ModuleLoader__.load({
       durationLabel: '{ms} 毫秒',
       recentHeading: '最近运行',
       // 与 en 对应：0 钩子时不引用尚不存在的「运行测试」按钮，只指向真实
-      // 存在的入口（「配置」标题下的示例钩子 + 复制按钮）。
-      recentEmptyNoHooks: '还没有运行记录。运行只会由钩子产生——可先在下方「配置」里复制示例钩子，写入 cordis.patch.yml；之后每次触发与试跑都会记录在这里。',
+      // 存在的入口（「钩子」标题旁的「配置说明」按钮 + 弹窗内复制按钮）。
+      recentEmptyNoHooks: '还没有运行记录。运行只会由钩子产生——点「配置说明」查看可复制的示例，写入 cordis.patch.yml；之后每次触发与试跑都会记录在这里。',
       recentEmptyWithHooks: '还没有运行记录。在上方「钩子」列表里点「运行测试」，或等待匹配事件触发，运行会出现在这里。',
       showOutput: '查看输出',
       hideOutput: '收起输出',
       dictionaryHeading: '事件字典',
       configHeading: '配置',
-      configNote: '每个钩子都是你自己的代码：插件只在事件发生时运行它。钩子在 cordis.patch.yml 的 `hooks:` 下声明——复制下方示例并修改：',
+      configHelpTrigger: '配置说明',
+      close: '关闭',
+      configNote: '每个钩子都是你自己的代码：插件只在事件发生时运行它。在 cordis.patch.yml 的 hooks: 下添加钩子——复制示例并修改：',
       viewFullCode: '查看完整代码',
       collapseCode: '收起代码',
       eventCodeMapHeading: '事件 → 代码',
@@ -197,6 +233,9 @@ window.__ModuleLoader__.load({
       exampleLogCode: '# 通用示例——纯本地操作，不涉及网络。\nhooks:\n  - name: log-turns\n    events: [turn-complete]\n    runtime: python\n    timeoutMs: 5000\n    script: |\n      import json, sys\n      payload = json.load(sys.stdin)\n      with open(\'/tmp/dsh-hooks.log\', \'a\', encoding=\'utf-8\') as fh:\n          fh.write(json.dumps(payload, ensure_ascii=False) + \'\\n\')',
       copy: '复制',
       copied: '已复制',
+      copyFailed: '复制失败',
+      copiedAnnounce: '已复制到剪贴板。',
+      copyFailedAnnounce: '复制失败，请手动选择代码复制。',
       loadFailed: '面板数据加载失败。',
       refresh: '刷新',
       interpreterHint: '在 cordis.patch.yml 中设置 interpreters.python / interpreters.shell',
@@ -210,6 +249,13 @@ window.__ModuleLoader__.load({
       lastRunNone: '尚无',
       evConfigured: '{event} · 已配置',
       evUnconfigured: '{event} · 未配置',
+      // 焦点管理：面板内第一个可聚焦元素是跳转链接，跳过头部直达主内容容器。
+      skipToMain: '跳到主要内容',
+      // 仪器瓦片次级读数标签（已覆盖事件数）。
+      eventsCoverLabel: '事件覆盖',
+      // 信号图：所有未配置事件折叠为一行「+n unwired」，不再逐条画死线。
+      unwired: '+{n} unwired',
+      unwiredRowTitle: '{n} 类事件未接线到任何钩子：{events}。',
       hooksNodeTitle: '钩子汇聚节点 · 已配置 {n} 个钩子',
       executorNodeTitle: '执行器节点 · {runtimes} · 最近一次执行{status}',
       executorIdle: '空闲',
@@ -229,7 +275,21 @@ window.__ModuleLoader__.load({
     // Styles: host theme tokens only; literal colors never appear here.
     // ------------------------------------------------------------------
     const CSS = `
-.eh-root { display: flex; flex-direction: column; gap: 12px; padding: 2px 2px 20px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.45; --eh-ease: cubic-bezier(0.22, 0.75, 0.25, 1); }
+.eh-root { display: flex; flex-direction: column; gap: 12px; padding: 2px 2px 20px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.45; position: relative; --eh-ease: cubic-bezier(0.22, 0.75, 0.25, 1); }
+/* Skip link: the panel's FIRST focusable element. Visually hidden (clip)
+   until focused, then a real chip overlaying the panel head — no layout
+   shift, keyboard-only visibility. Jumping activates it focuses the main
+   content container (#eh-main, tabIndex=-1). */
+.eh-skip { position: absolute; left: 8px; top: 6px; z-index: 9; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; margin: -1px; font-size: 12px; text-decoration: none; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border-radius: 6px; }
+.eh-skip:focus { width: auto; height: auto; clip: auto; margin: 0; padding: 6px 12px; border: 1px solid var(--dsw-alias-border-l2); box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
+/* Main content container: the skip-link target. Keeps the root's vertical
+   rhythm so wrapping the sections changes nothing visually. */
+.eh-main { display: flex; flex-direction: column; gap: 12px; outline: none; }
+/* Panel title: programmatic focus target on tab select (tabIndex=-1, never
+   a tab stop). No focus ring for the programmatic move; a ring would only
+   appear if a browser ever focused it via keyboard. */
+.eh-title:focus { outline: none; }
+.eh-title:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .eh-sec { background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 12px 14px; animation: eh-rise 0.34s cubic-bezier(0.22, 0.75, 0.25, 1) backwards; }
 .eh-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .eh-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
@@ -241,24 +301,43 @@ window.__ModuleLoader__.load({
 .eh-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dsw-alias-state-idle-primary); position: relative; transition: background-color 160ms ease; }
 .eh-dot.on { background: var(--dsw-alias-state-success-primary); }
 .eh-dot.on::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1px solid var(--dsw-alias-state-success-primary); animation: eh-pulse 2.2s ease-out infinite; }
-/* KPI cells — the panel's typographic signature: display-scale tabular
-   numerals with tight tracking (the number IS the image), one small label
-   separated from the numeral baseline. Interpreter paths live in a
-   full-width row that wraps instead of truncating, with a mono hint on
-   where to set them. Sentences stay in the section empty states. */
-.eh-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
-.eh-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.eh-stat b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 36px; font-weight: 600; line-height: 1; letter-spacing: -0.025em; }
-.eh-stat span { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 4px; }
+/* Instrument tile — the panel's typographic signature: ONE hierarchical
+   readout instead of four equal-weight numbers. HOOKS is the primary
+   numeral (38px display-scale, tabular, tight tracking); EVENTS / RUNS /
+   SUCCESS RATE sit beside it as secondary readouts (22px) separated by
+   hairlines. Interpreter paths move to a full-width row at the tile bottom
+   that wraps instead of truncating, with a mono hint on where to set them.
+   Sentences stay in the section empty states. */
+.eh-tile { display: flex; flex-direction: column; gap: 10px; }
+.eh-tile-row { display: flex; align-items: stretch; }
+.eh-tile-main { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 72px; padding-right: 14px; }
+.eh-tile-main b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 38px; font-weight: 600; line-height: 1; letter-spacing: -0.025em; }
+.eh-tile-main > span { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 4px; }
+.eh-tile-read { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 1px 14px; border-left: 1px solid var(--dsw-alias-border-l2); }
+.eh-tile-read b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
+.eh-tile-read > span { color: var(--dsw-alias-label-secondary); font-size: 11px; margin-top: 4px; }
+/* The em-dash caption under a secondary numeral (e.g. success rate with zero
+   runs): same 11px secondary ink as the label, pulled closer to the numeral
+   so the two small lines never read as one run-on sentence. */
+.eh-tile-read .eh-stat-cap { margin-top: 2px; }
 /* One-shot 180ms slide-in for numerals that changed since the previous
    render; first paint and unchanged polls stay still. */
 .eh-kpi-in { animation: eh-kpi-in 180ms var(--eh-ease); }
-.eh-stat-wide { grid-column: 1 / -1; border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 2px; padding-top: 8px; }
-.eh-stat-wide b { font-size: 11.5px; font-weight: 500; line-height: 1.5; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
+/* Interpreter row: full-width tile footer, hairline-separated from the
+   readouts above; the value is data ink, the hint is secondary. */
+.eh-tile-interp { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 8px; }
+.eh-tile-interp-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.eh-tile-interp-value { min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .eh-hint { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.45; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.eh-stat .eh-hint { margin-top: 1px; }
-.eh-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+/* Section headings double as the skeleton kickers: mono uppercase ink with a
+   decorative prefix (see .eh-kick) — a small square (the map node's shape)
+   plus a mono number — that is aria-hidden, so assistive tech only ever
+   hears the plain heading text. Heading levels never change. */
+.eh-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .eh-heading .eh-count { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.eh-kick { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.eh-kick-dot { flex: none; width: 5px; height: 5px; border-radius: 1px; background: var(--dsw-alias-label-secondary); }
+.eh-kick-num { flex: none; }
 .eh-list { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; }
 .eh-hook { border-top: 1px solid var(--dsw-alias-border-l1); padding: 8px 0; }
 .eh-hook:first-child { border-top: none; padding-top: 0; }
@@ -272,7 +351,10 @@ window.__ModuleLoader__.load({
    configured for carries a solid ink stroke; the rest of the dictionary
    stays dashed hairline, matching the empty states. */
 .eh-chip.hot { border-color: var(--dsw-alias-label-primary); color: var(--dsw-alias-label-primary); background: transparent; }
-.eh-chip.cold { border-style: dashed; border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); background: transparent; }
+/* Unconfigured chips keep the dashed hairline language but sit on the SAME
+   opaque layer-2 fill as every other chip — a deterministic background for
+   contrast computation (label-secondary ≥4.5:1 on it in both themes). */
+.eh-chip.cold { border-style: dashed; border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
 .eh-chip.warn { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); background: transparent; }
 .eh-meta { color: var(--dsw-alias-label-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .eh-spacer { flex: 1; }
@@ -301,6 +383,9 @@ window.__ModuleLoader__.load({
 /* Collapsibles: grid-template-rows 0fr→1fr height animation plus a delayed
    visibility flip so collapsed content is skipped by screen readers; every
    expansion in the panel shares one easing (--eh-ease) and 200ms duration. */
+.eh-collapse { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 200ms var(--eh-ease), visibility 0s linear 200ms; }
+.eh-collapse-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 200ms var(--eh-ease), visibility 0s linear 0s; }
+.eh-collapse-inner { overflow: hidden; min-height: 0; }
 /* Hook code block: the script is visible by default (first lines); the
    expand button sits under it, left-aligned with the code. */
 .eh-codeblock { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -311,35 +396,81 @@ window.__ModuleLoader__.load({
 .eh-script { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-base); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-secondary); scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
 .eh-script::-webkit-scrollbar { height: 5px; width: 5px; }
 .eh-script::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2); border-radius: 999px; }
+/* Example code pane: the block keeps its internal horizontal scroll, and a
+   thin scrollbar plus a right-edge fade are the visible scroll cues. The
+   fade only shows while content remains to the right (scroll-state classes
+   on the wrapper), so short examples stay clean. */
+.eh-script-fade { position: relative; margin: 8px 0 0; }
+.eh-script-fade > .eh-script { margin-top: 0; }
+.eh-script-fade::after { content: ''; position: absolute; top: 1px; bottom: 1px; right: 1px; width: 30px; pointer-events: none; background: linear-gradient(to right, transparent, var(--dsw-alias-bg-base)); opacity: 0; transition: opacity 160ms ease; }
+.eh-script-fade.is-scrollable:not(.is-at-end)::after { opacity: 1; }
 .eh-result { margin-top: 7px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
-.eh-result .eh-verdict { font-weight: 700; letter-spacing: 0.04em; font-size: 10.5px; display: inline-block; transform-origin: left center; animation: eh-flash 180ms ease-out; }
-.eh-result .eh-verdict.ok { color: var(--dsw-alias-state-success-primary); }
-.eh-result .eh-verdict.fail { color: var(--dsw-alias-state-error-primary); }
-.eh-result .eh-verdict.warn { color: var(--dsw-alias-state-warn-primary); }
+/* Verdict row: the WORD carries the meaning and stays at label-primary ink
+   (≥4.5:1 on the layer-1 surface in BOTH themes — the state tokens themselves
+   are only ~2.3:1 green on white in light) while the state is conveyed by a
+   colour carrier: a small dot before the word (success / error / warn). The
+   dot is redundant decoration, never the sole state channel. The line itself
+   is mono uppercase (status · exit · duration) at 11.5px / 600 with tracking. */
+.eh-result .eh-verdict { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; letter-spacing: 0.06em; font-size: 11.5px; text-transform: uppercase; display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-primary); transform-origin: left center; animation: eh-flash 180ms ease-out; }
+.eh-result .eh-verdict::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--dsw-alias-state-success-primary); }
+.eh-result .eh-verdict.fail::before { background: var(--dsw-alias-state-error-primary); }
+.eh-result .eh-verdict.warn::before { background: var(--dsw-alias-state-warn-primary); }
 .eh-result .eh-output { color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; white-space: pre-wrap; word-break: break-word; width: 100%; margin: 2px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); max-height: 140px; overflow-y: auto; }
 /* One-shot 180ms flash when a copy confirmation lands next to the button. */
 .eh-feedback-new { display: inline-block; transform-origin: left center; animation: eh-flash 180ms ease-out; }
 .eh-timeline { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; }
-.eh-run { display: flex; align-items: center; gap: 8px; padding: 5px 0 5px 14px; border-left: 2px solid var(--dsw-alias-border-l1); position: relative; flex-wrap: wrap; }
-.eh-run::before { content: ''; position: absolute; left: -4.5px; top: 11px; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
-.eh-run.fail::before { background: var(--dsw-alias-state-error-primary); }
+/* Signal-timeline row: mono timestamp, a hairline rail carrying a state node
+   (solid = ok, hollow = failed, half-filled = timeout — colour is only the
+   carrier), the event · hook label in mono uppercase, and the duration as a
+   sparkline: a 4px square-ended bar scaled to the longest run (longest =
+   100%, floor 8%) beside mono exit/status text. The rail is a grid item
+   spanning every row of the li with negative margins cancelling the row
+   padding, so wrapped rows and neighbouring rows keep ONE continuous line. */
+.eh-run { display: grid; grid-template-columns: auto 1px minmax(0, 1fr); column-gap: 9px; row-gap: 6px; padding: 5px 0; position: relative; }
+.eh-run .eh-time { grid-column: 1; align-self: center; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.eh-run-rail { grid-column: 2; grid-row: 1 / -1; margin: -5px 0; align-self: stretch; background: var(--dsw-alias-border-l2); position: relative; }
+.eh-run-rail::before { content: ''; position: absolute; left: 50%; top: 9px; transform: translateX(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+.eh-run.fail .eh-run-rail::before { background: transparent; border: 1.5px solid var(--dsw-alias-state-error-primary); }
+.eh-run.timeout .eh-run-rail::before { background: linear-gradient(90deg, var(--dsw-alias-state-warn-primary) 50%, transparent 50%); border: 1.5px solid var(--dsw-alias-state-warn-primary); }
 .eh-run.eh-run-new { animation: eh-land 220ms var(--eh-ease) backwards; }
-.eh-run .eh-time { color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-.eh-run .eh-hookname { font-weight: 550; }
-.eh-run .eh-duration { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.eh-run-body { grid-column: 3; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.eh-run-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.eh-run-meter { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.eh-run-meter-track { position: relative; width: 120px; height: 4px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); }
+.eh-run-meter-bar { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 0; background: var(--dsw-alias-label-secondary); }
+.eh-run-stat { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .eh-dict { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; margin: 0; }
 .eh-dictitem { min-width: 0; margin: 0; }
 .eh-dictitem dt { margin: 0; }
 .eh-dictitem dt .eh-chip { margin-bottom: 2px; }
 .eh-dictitem dd { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 11px; }
-/* Event → code rows: hook name + first script line; unconfigured events
-   show a plain secondary label in the dashed language of the empty states. */
-.eh-map-none { color: var(--dsw-alias-label-secondary); }
-.eh-map-hook { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: 2px; }
+/* Event → code rows: ONE grid per row so every event name, every handling-
+   hook count and every first script line share identical column widths
+   (1.1fr / 1.6fr) — no ragged per-row layout. Unconfigured events render a
+   single nowrap secondary label on an opaque layer-2 chip (deterministic
+   background for contrast checks, ≥4.5:1 in both themes) that never wraps
+   or orphans. Multiple hooks for one event stack inside the code column. */
+.eh-map { display: flex; flex-direction: column; gap: 7px; margin: 0; }
+.eh-map-item { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr); gap: 4px 14px; align-items: baseline; margin: 0; }
+.eh-map-ev { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; margin: 0; }
+.eh-map-count { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.eh-map-val { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; margin: 0; }
+.eh-map-none { display: inline-block; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px dashed var(--dsw-alias-border-l2); border-radius: 5px; padding: 1px 7px; font-size: 11px; white-space: nowrap; }
+.eh-map-hook { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
 .eh-map-hookname { font-weight: 550; flex: none; display: inline-flex; align-items: baseline; gap: 4px; }
 .eh-map-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eh-note { margin: 0 0 10px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
 .eh-empty { border: 1px dashed var(--dsw-alias-border-l2); border-radius: 7px; padding: 10px 12px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
+/* Configuration-help dialog: opens on demand from the Hooks heading, so
+   the home page only ever shows real configuration. One centered 520px
+   column on desktop; a full-width bottom sheet at ≤480px. Theme tokens
+   only — the scrim is a color-mix of the base surface token. */
+.eh-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent); animation: eh-fade 160ms ease-out; }
+.eh-modal { box-sizing: border-box; width: min(520px, 100%); max-height: min(78vh, 640px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; padding: 14px 16px 16px; box-shadow: 0 14px 40px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); animation: eh-modal-in 180ms var(--eh-ease); }
+.eh-modal:focus { outline: none; }
+.eh-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.eh-modal-title { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.02em; color: var(--dsw-alias-label-primary); }
+.eh-help-trigger { margin-left: auto; }
 .eh-error { display: flex; align-items: center; gap: 8px; border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); border-radius: 7px; padding: 6px 10px; font-size: 11.5px; background: transparent; }
 .eh-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .eh-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; margin: -1px; padding: 0; }
@@ -355,17 +486,17 @@ window.__ModuleLoader__.load({
 .eh-signal-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
 .eh-signal-scroll::-webkit-scrollbar { height: 5px; }
 .eh-signal-scroll::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2); border-radius: 999px; }
-.eh-signal-scroll svg { display: block; width: 100%; height: auto; }
+.eh-signal-scroll svg { display: block; width: 100%; height: auto; background: var(--dsw-alias-bg-layer-1); }
 .eh-signal-scroll svg.eh-sig-v { display: none; }
 .eh-signal text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .eh-sig-node-on { fill: var(--dsw-alias-label-primary); }
 .eh-sig-node-off { fill: none; stroke: var(--dsw-alias-border-l2); stroke-width: 1.8; stroke-dasharray: 1.6 1.4; animation: eh-sig-drift3 8s linear infinite; }
 /* Event labels must read at 1x: 14.5 user units render ≈12 px on the
-   desktop map (svg scales 0.83x), 10.5 renders ≈11 px on the vertical
-   map (svg scales ≈1.08x). Monospace + 0.04em tracking, secondary/primary
-   ink tokens only. */
-.eh-sig-label-on { fill: var(--dsw-alias-label-primary); font-size: 10.5px; letter-spacing: 0.04em; }
-.eh-sig-label-off { fill: var(--dsw-alias-label-secondary); font-size: 10.5px; letter-spacing: 0.04em; }
+   desktop map (svg scales 0.83x); the vertical map keeps the same 11 px
+   floor (svg scales ≈1.08x, so ≥11 px rendered). Monospace + 0.04em
+   tracking, secondary/primary ink tokens only. */
+.eh-sig-label-on { fill: var(--dsw-alias-label-primary); font-size: 11px; letter-spacing: 0.04em; }
+.eh-sig-label-off { fill: var(--dsw-alias-label-secondary); font-size: 11px; letter-spacing: 0.04em; }
 .eh-sig-h .eh-sig-label-on, .eh-sig-h .eh-sig-label-off { font-size: 14.5px; }
 /* Wired events carry a secondary-stroke solid line; unwired ones stay
    dashed hairline — the same on/off language as the event chips. Widths
@@ -378,11 +509,13 @@ window.__ModuleLoader__.load({
 .eh-sig-box { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-label-primary); stroke-width: 1.2; }
 .eh-sig-cap { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; fill: var(--dsw-alias-label-secondary); }
 .eh-sig-count { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; fill: var(--dsw-alias-label-primary); }
-/* EXECUTOR node sub-lines: runtimes in secondary ink, the last-run verdict
-   in the state tokens (success / error). */
+/* EXECUTOR node sub-lines: runtimes and the last-run verdict both read in
+   secondary ink (the same ≥4.5:1 discipline as the verdict rows); the run
+   verdict's state is carried by a small colour dot before it, never by
+   state-token text (which is only ~2.3:1 green on white in light). */
 .eh-sig-sub { font-size: 10.5px; font-variant-numeric: tabular-nums; fill: var(--dsw-alias-label-secondary); }
-.eh-sig-ok { fill: var(--dsw-alias-state-success-primary); }
-.eh-sig-fail { fill: var(--dsw-alias-state-error-primary); }
+.eh-sig-dot-ok { fill: var(--dsw-alias-state-success-primary); }
+.eh-sig-dot-fail { fill: var(--dsw-alias-state-error-primary); }
 .eh-signal-pulse { fill: none; stroke: var(--dsw-alias-label-primary); stroke-width: 1.3; opacity: 0.85; }
 /* Idle breathing, tuned so the signature reads at 1x (and moves enough
    pixels between two frames ~1s apart to be unmistakable): solid wired
@@ -419,6 +552,8 @@ window.__ModuleLoader__.load({
 @keyframes eh-land { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes eh-flash { from { opacity: 0.35; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
 @keyframes eh-kpi-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes eh-fade { from { opacity: 0; } }
+@keyframes eh-modal-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) {
   .eh-sec { animation: none; }
   .eh-dot.on::after { animation: none; opacity: 0; }
@@ -429,17 +564,30 @@ window.__ModuleLoader__.load({
   .eh-run.eh-run-new, .eh-result .eh-verdict, .eh-feedback-new, .eh-kpi-in { animation: none; }
   /* Idle wire breathing is motion too — fully static under reduce. */
   .eh-sig-line-on, .eh-sig-line-off, .eh-sig-trunk, .eh-sig-node-off { animation: none; }
+  /* Dialog entrance is motion too — instant under reduce. */
+  .eh-modal-backdrop, .eh-modal { animation: none; }
+  /* Collapse height + scroll-fade opacity are motion too. */
+  .eh-collapse { transition: none; }
+  .eh-script-fade::after { transition: none; }
 }
-/* ≤480px: KPI numerals drop one step but stay 2×2 display-scale, the
+/* ≤480px: the instrument tile keeps its one-row hierarchy with one step
+   down (primary 36px / secondary 20px, tighter hairline padding), the
    signal map swaps to its vertical compact layout (ticks → HOOKS → EXECUTOR
    all visible, no horizontal scroll), hook rows become cards (name / tags
    / actions on their own lines), dictionary goes single column, code font
-   drops one step, bottom padding tightens. */
+   drops one step, bottom padding tightens. The Event → code grid keeps its
+   two aligned columns (the chip column may wrap its count badge). */
 @media (max-width: 480px) {
   .eh-root { padding-bottom: 8px; }
-  .eh-overview { gap: 10px 10px; }
-  .eh-stat b { font-size: 32px; }
-  .eh-stat-wide b { font-size: 11.5px; }
+  .eh-tile-main { min-width: 60px; padding-right: 10px; }
+  .eh-tile-main b { font-size: 36px; }
+  .eh-tile-read { padding: 1px 10px; }
+  .eh-tile-read b { font-size: 20px; }
+  .eh-map-item { gap: 4px 10px; }
+  .eh-run-meter-track { width: 40px; }
+  /* Event→code first line: on phones the code column wraps to at most two
+     lines instead of truncating mid-token with no scroll affordance. */
+  .eh-map-code { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: clip; }
   .eh-signal-scroll svg.eh-sig-h { display: none; }
   .eh-signal-scroll svg.eh-sig-v { display: block; }
   .eh-list > .eh-hook { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 10px; background: var(--dsw-alias-bg-layer-2); }
@@ -451,6 +599,10 @@ window.__ModuleLoader__.load({
   .eh-hookactions { justify-content: flex-end; }
   .eh-dict { grid-template-columns: minmax(0, 1fr); }
   .eh-script { font-size: 10px; }
+  /* The help dialog becomes a full-width bottom sheet: still closable,
+     still fully readable, no horizontal overflow. */
+  .eh-modal-backdrop { padding: 0; align-items: flex-end; }
+  .eh-modal { width: 100%; max-width: none; max-height: 82vh; border-radius: 14px 14px 0 0; border-bottom: none; }
 }
 `
 
@@ -542,6 +694,25 @@ window.__ModuleLoader__.load({
       return prefix + String(value).replace(/[^A-Za-z0-9_-]+/g, '-')
     }
 
+    // Section kicker — the page-skeleton vocabulary shared with the signal
+    // map: one small square (the map node's shape) plus a mono uppercase
+    // number prefix. Purely decorative: dot and number are aria-hidden, so
+    // assistive tech hears the plain heading text, never "oh one slash".
+    // Heading levels themselves never change.
+    function SecKick({ n, label }) {
+      return h(
+        'span',
+        { className: 'eh-kick' },
+        h('span', { className: 'eh-kick-dot', 'aria-hidden': true }),
+        n ? h('span', { className: 'eh-kick-num', 'aria-hidden': true }, `${n} / `) : null,
+        label,
+      )
+    }
+
+    // One instrument tile: the HOOKS count is the primary numeral; EVENTS /
+    // RUNS / SUCCESS RATE are secondary readouts behind hairlines; the
+    // interpreters move to a full-width footer row. Placeholder mode keeps
+    // the exact tile geometry while the first fetch is in flight.
     function Overview({ status, t, placeholder = false }) {
       const config = status && status.config ? status.config : null
       const hooks = config ? config.hooks : []
@@ -552,52 +723,78 @@ window.__ModuleLoader__.load({
       const pct = recent.length === 0 ? null : Math.round((okCount / recent.length) * 100)
       const interpreters = config ? config.interpreters : null
       const interpText = interpreters ? `${interpreters.python} · ${interpreters.shell}` : '—'
-      // One display numeral + one small label per cell. Placeholder mode
-      // keeps the exact grid geometry while the first fetch is in flight.
       const values = placeholder
-        ? ['—', '—', '—', '—', '—']
-        : [String(hooks.length), String(recent.length), String(events.size), pct === null ? '—' : `${pct}%`, interpText]
-      // Numerals that changed since the previous render get a one-shot
-      // 180ms slide; the remount key restarts it on every later change.
+        ? { hooks: '—', events: '—', runs: '—', success: '—' }
+        : {
+          hooks: String(hooks.length),
+          events: `${events.size}/${EVENT_NAMES.length}`,
+          runs: String(recent.length),
+          success: pct === null ? '—' : `${pct}%`,
+        }
+      // Numerals that changed since the previous render get a one-shot 180ms
+      // slide; the remount key restarts it on every later change.
       const prev = useRef(null)
       if (prev.current === null) prev.current = values
-      const changed = values.map((value, index) => prev.current[index] !== value)
+      const changed = Object.fromEntries(
+        Object.keys(values).map(key => [key, prev.current[key] !== values[key]]),
+      )
       prev.current = values
-      const cell = (index, value, label, wide) => h(
+      const numeral = (key, value) => h('b', { key: value, className: changed[key] ? 'eh-kpi-in' : undefined }, value)
+      const readout = (key, value, label, caption) => h(
         'div',
-        { className: wide ? 'eh-stat eh-stat-wide' : 'eh-stat' },
-        h('b', { key: value, className: changed[index] ? 'eh-kpi-in' : undefined }, value),
-        wide && !placeholder && interpreters ? h('span', { className: 'eh-hint' }, t('interpreterHint')) : null,
-        h('span', null, label))
+        { className: 'eh-tile-read', key },
+        numeral(key, value),
+        // A bare em dash reads as an unrendered placeholder; the caption
+        // under the numeral says why (no runs recorded yet).
+        caption ? h('span', { className: 'eh-stat-cap' }, caption) : null,
+        h('span', null, label),
+      )
       return h(
         'section',
         { className: 'eh-sec', 'aria-labelledby': 'eh-overview-title' },
-        h('h3', { id: 'eh-overview-title', className: 'eh-heading' }, t('overviewLabel')),
+        h('h3', { id: 'eh-overview-title', className: 'eh-heading' }, h(SecKick, { label: t('overviewLabel') })),
         h(
           'div',
-          { className: 'eh-overview', 'aria-describedby': 'eh-overview-title' },
-          cell(0, values[0], t('hooksHeading')),
-          cell(1, values[1], t('runsStat', { n: RECENT_CAP })),
-          cell(2, values[2], t('eventsStat', { n: EVENT_NAMES.length })),
-          cell(3, values[3], t('successStat')),
-          cell(4, values[4], t('interpretersLabel'), true),
+          { className: 'eh-tile', 'aria-describedby': 'eh-overview-title' },
+          h(
+            'div',
+            { className: 'eh-tile-row' },
+            h(
+              'div',
+              { className: 'eh-tile-main' },
+              numeral('hooks', values.hooks),
+              h('span', null, t('hooksHeading')),
+            ),
+            readout('events', values.events, t('eventsCoverLabel')),
+            readout('runs', values.runs, t('runsLabel', { n: RECENT_CAP })),
+            readout('success', values.success, t('successStat'), !placeholder && pct === null ? t('noRunsYet') : null),
+          ),
+          h(
+            'div',
+            { className: 'eh-tile-interp' },
+            h('span', { className: 'eh-tile-interp-label' }, t('interpretersLabel')),
+            h('span', { className: 'eh-tile-interp-value' }, interpText),
+            !placeholder && interpreters ? h('span', { className: 'eh-hint' }, t('interpreterHint')) : null,
+          ),
         ),
       )
     }
 
-    // The signature visual: a compact routing diagram from the seven event
-    // ticks, through the HOOKS node, to the EXECUTOR node (the interpreters
-    // the configured hooks use, plus the last-run verdict). Two SVG layouts
-    // render from the same builders so they can never drift semantically —
-    // the horizontal map above 480px, a vertical compact map at ≤480px where
+    // The signature visual: a compact routing diagram from the CONFIGURED
+    // event ticks, through the HOOKS node, to the EXECUTOR node (the
+    // interpreters the configured hooks use, plus the last-run verdict).
+    // Every unconfigured event collapses into ONE "+n unwired" row instead
+    // of drawing a dead dashed wire per event — the fan only ever carries
+    // live routes plus one honest summary line. Two SVG layouts render from
+    // the same builders so they can never drift semantically — the
+    // horizontal map above 480px, a vertical compact map at ≤480px where
     // every node stays on the first screen without horizontal scrolling.
     // Both SVGs are aria-hidden — one sr-only figcaption carries the same
     // state for assistive tech, so nothing is read twice. When a new run
     // lands, a thin ink pulse sweeps the route that run took once in
     // whichever layout is displayed (stroke-dashoffset only, 340ms, never
-    // looping, never under prefers-reduced-motion). Between runs the wires
-    // idle-breathe via CSS (dashed lines march dashoffset, solid wires
-    // breathe opacity), frozen under reduced motion.
+    // looping, never under prefers-reduced-motion). Between runs the wired
+    // routes idle-breathe via CSS, frozen under reduced motion.
     function SignalMap({ status, t }) {
       const config = status && status.config ? status.config : null
       const hooks = config ? config.hooks : []
@@ -649,23 +846,65 @@ window.__ModuleLoader__.load({
         status: lastStatus,
       })
 
-      const pulseIndex = pulse ? EVENT_NAMES.indexOf(pulse.event) : -1
+      // The folded fan: one row per CONFIGURED event, plus ONE "+n unwired"
+      // row when events remain. Row blocks drive midY / junctionY so the
+      // nodes stay centered for any configured count.
+      const configuredEvents = EVENT_NAMES.filter(event => events.has(event))
+      const unwiredEvents = EVENT_NAMES.filter(event => !events.has(event))
+      const unwiredCount = unwiredEvents.length
+      const hRows = configuredEvents.map((event, index) => SIG.row0 + index * SIG.rowStep)
+      const hLastY = hRows.length > 0 ? hRows[hRows.length - 1] : SIG.row0
+      const hUnwiredY = hLastY + SIG.rowStep
+      const hMidY = Math.min(Math.max((SIG.row0 + (unwiredCount > 0 ? hUnwiredY : hLastY)) / 2, SIG.minMid), SIG.maxMid)
+      const hHooks = { x: SIG.hooks.x, y: hMidY - SIG.hooks.h / 2, w: SIG.hooks.w, h: SIG.hooks.h }
+      const hExecutor = { x: SIG.executor.x, y: hMidY - SIG.executor.h / 2, w: SIG.executor.w, h: SIG.executor.h }
+      const hViewH = Math.round(hMidY + SIG.executor.h / 2 + 12)
+
+      const vRows = configuredEvents.map((event, index) => SIGV.row0 + index * SIGV.rowStep)
+      const vLastY = vRows.length > 0 ? vRows[vRows.length - 1] : SIGV.row0
+      const vUnwiredY = vLastY + SIGV.rowStep
+      // The trunk lands on the HOOKS rail one step below the LOWEST row that
+      // actually exists (the unwired row only exists when there are unwired
+      // events); the rails span the full width, so no corner dies.
+      const vHooksY = Math.max((unwiredCount > 0 ? vUnwiredY : vLastY) + 20, SIGV.row0 + 34)
+      const vHooks = { x: SIGV.hooks.x, y: vHooksY, w: SIGV.hooks.w, h: SIGV.hooks.h }
+      const vExecutor = { x: SIGV.executor.x, y: vHooks.y + vHooks.h + 8, w: SIGV.executor.w, h: SIGV.executor.h }
+      const vEndY = vExecutor.y + vExecutor.h
+      const vViewH = Math.round(vEndY + 8)
+
+      // A pulse only knows routes that exist: an event with no row (unwired,
+      // or not in the dictionary at all — e.g. a manual test run) pulses the
+      // junction → executor segment only.
+      const pulseRowIndex = pulse ? configuredEvents.indexOf(pulse.event) : -1
+
       const executorTitle = t('executorNodeTitle', { runtimes: runtimesText, status: lastStatus })
 
       // Shared builders: identical ticks / node bodies in both layouts,
       // parameterised only by geometry.
-      const eventTicks = (geo, wire) => EVENT_NAMES.map((event, index) => {
-        const y = geo.rows[index]
-        const live = events.has(event)
+      const eventTicks = (geo, rows, wire, joints) => configuredEvents.map((event, index) => {
+        const y = rows[index]
         return h(
           'g',
           { key: event },
-          h('title', null, t(live ? 'evConfigured' : 'evUnconfigured', { event })),
-          h('rect', { x: geo.tickX, y: y - 3, width: 6, height: 6, rx: 1, className: live ? 'eh-sig-node-on' : 'eh-sig-node-off' }),
-          h('text', { x: geo.labelX, y: y + 3.2, className: live ? 'eh-sig-label-on' : 'eh-sig-label-off' }, event),
-          h('path', { d: wire(y), className: live ? 'eh-sig-line-on' : 'eh-sig-line-off' }),
+          h('title', null, t('evConfigured', { event })),
+          h('rect', { x: geo.tickX, y: y - 3, width: 6, height: 6, rx: 1, className: 'eh-sig-node-on' }),
+          h('text', { x: geo.labelX, y: y + 3.2, className: 'eh-sig-label-on' }, event),
+          h('path', { d: wire(y), className: 'eh-sig-line-on' }),
+          joints ? h('circle', { cx: geo.trunkX, cy: y, r: 1.5, className: 'eh-sig-junction' }) : null,
         )
       })
+      // The folded unwired row: one dashed tick + one "+n unwired" label +
+      // one dashed wire — the same off-language as unconfigured chips, at
+      // the same ≥11px label size as every other map label.
+      const unwiredRow = (geo, y, wire, joints) => unwiredCount === 0 ? null : h(
+        'g',
+        null,
+        h('title', null, t('unwiredRowTitle', { n: unwiredCount, events: unwiredEvents.join(', ') })),
+        h('rect', { x: geo.tickX, y: y - 3, width: 6, height: 6, rx: 1, className: 'eh-sig-node-off' }),
+        h('text', { x: geo.labelX, y: y + 3.2, className: 'eh-sig-label-off' }, t('unwired', { n: unwiredCount })),
+        h('path', { d: wire(y), className: 'eh-sig-line-off' }),
+        joints ? h('circle', { cx: geo.trunkX, cy: y, r: 1.5, className: 'eh-sig-junction' }) : null,
+      )
       const nodeBox = (geo, key, node, title) => h(
         'g',
         { key },
@@ -674,27 +913,44 @@ window.__ModuleLoader__.load({
         h('text', { x: node.x + node.w / 2, y: node.y + geo.capDy, textAnchor: 'middle', className: 'eh-sig-cap' }, key),
       )
       // The EXECUTOR node: which interpreters the configured hooks use, and
-      // the verdict of the most recent run. No hooks at all reads as idle.
-      const executorNode = geo => h(
-        'g',
-        null,
-        h('title', null, executorTitle),
-        h('rect', { x: geo.executor.x, y: geo.executor.y, width: geo.executor.w, height: geo.executor.h, rx: 8, className: 'eh-sig-box' }),
-        h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execCapDy, textAnchor: 'middle', className: 'eh-sig-cap' }, 'EXECUTOR'),
-        h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execLine2Dy, textAnchor: 'middle', className: 'eh-sig-sub' }, runtimesText),
-        lastRun
-          ? h('text', { x: geo.executor.x + geo.executor.w / 2, y: geo.executor.y + geo.execLine3Dy, textAnchor: 'middle', className: `eh-sig-sub ${lastRun.ok ? 'eh-sig-ok' : 'eh-sig-fail'}` }, lastRun.ok ? t('execOk') : t('execFail'))
-          : null,
-      )
+      // the verdict of the most recent run (secondary ink + colour dot
+      // carrier — state never lives in low-contrast text). No hooks at all
+      // reads as idle. The dot hugs the verdict text via a mono advance
+      // estimate (CJK ≈ 1em, latin ≈ 0.63em at the 10.5px sub size) so it
+      // stays aligned on both the desktop box and the full-width mobile rail.
+      const executorNode = (geo, node) => {
+        const verdictText = lastRun ? (lastRun.ok ? t('execOk') : t('execFail')) : null
+        const verdictW = verdictText
+          ? [...verdictText].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 0x2e80 ? 10.5 : 6.6), 0)
+          : 0
+        return h(
+          'g',
+          null,
+          h('title', null, executorTitle),
+          h('rect', { x: node.x, y: node.y, width: node.w, height: node.h, rx: 8, className: 'eh-sig-box' }),
+          h('text', { x: node.x + node.w / 2, y: node.y + geo.execCapDy, textAnchor: 'middle', className: 'eh-sig-cap' }, 'EXECUTOR'),
+          h('text', { x: node.x + node.w / 2, y: node.y + geo.execLine2Dy, textAnchor: 'middle', className: 'eh-sig-sub' }, runtimesText),
+          verdictText
+            ? h(
+              'g',
+              null,
+              h('circle', { cx: node.x + node.w / 2 - verdictW / 2 - 8, cy: node.y + geo.execLine3Dy - 3.5, r: 3, className: lastRun.ok ? 'eh-sig-dot-ok' : 'eh-sig-dot-fail' }),
+              h('text', { x: node.x + node.w / 2, y: node.y + geo.execLine3Dy, textAnchor: 'middle', className: 'eh-sig-sub' }, verdictText),
+            )
+            : null,
+        )
+      }
 
-      const horizontalWire = y => `M ${SIG.lineX} ${y} C ${SIG.lineX + 10} ${y}, ${SIG.lineX + 18} ${SIG.midY}, ${SIG.junctionX} ${SIG.midY}`
-      const verticalWire = y => `M ${SIGV.wireX} ${y} C ${SIGV.wireX + 12} ${y}, ${SIGV.wireX + 20} ${SIGV.junctionY}, ${SIGV.junctionX} ${SIGV.junctionY}`
-      const horizontalPulse = pulseIndex >= 0
-        ? `M ${SIG.lineX} ${SIG.rows[pulseIndex]} C ${SIG.lineX + 10} ${SIG.rows[pulseIndex]}, ${SIG.lineX + 18} ${SIG.midY}, ${SIG.junctionX} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`
-        : `M ${SIG.junctionX} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`
-      const verticalPulse = pulseIndex >= 0
-        ? `M ${SIGV.wireX} ${SIGV.rows[pulseIndex]} C ${SIGV.wireX + 12} ${SIGV.rows[pulseIndex]}, ${SIGV.wireX + 20} ${SIGV.junctionY}, ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.junctionX} ${SIGV.endY}`
-        : `M ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.junctionX} ${SIGV.endY}`
+      const horizontalWire = midY => y => `M ${SIG.lineX} ${y} C ${SIG.lineX + 10} ${y}, ${SIG.lineX + 18} ${midY}, ${SIG.junctionX} ${midY}`
+      // Vertical: a straight stub out of the row's right edge into the
+      // fixed-x trunk — no wire ever crosses empty space.
+      const verticalWire = () => y => `M ${SIGV.rowEndX} ${y} L ${SIGV.trunkX} ${y}`
+      const horizontalPulse = pulseRowIndex >= 0
+        ? `M ${SIG.lineX} ${hRows[pulseRowIndex]} C ${SIG.lineX + 10} ${hRows[pulseRowIndex]}, ${SIG.lineX + 18} ${hMidY}, ${SIG.junctionX} ${hMidY} L ${hExecutor.x} ${hMidY}`
+        : `M ${SIG.junctionX} ${hMidY} L ${hExecutor.x} ${hMidY}`
+      const verticalPulse = pulseRowIndex >= 0
+        ? `M ${SIGV.rowEndX} ${vRows[pulseRowIndex]} L ${SIGV.trunkX} ${vRows[pulseRowIndex]} L ${SIGV.trunkX} ${vEndY}`
+        : `M ${SIGV.trunkX} ${vRows[0] ?? SIGV.row0} L ${SIGV.trunkX} ${vEndY}`
 
       return h(
         'figure',
@@ -704,43 +960,47 @@ window.__ModuleLoader__.load({
           { className: 'eh-signal-scroll' },
           h(
             'svg',
-            { className: 'eh-sig-h', viewBox: '0 0 545 114', 'aria-hidden': true, focusable: 'false' },
-            eventTicks(SIG, horizontalWire),
-            h('path', { d: `M ${SIG.junctionX} ${SIG.midY} L ${SIG.hooks.x} ${SIG.midY}`, className: 'eh-sig-trunk' }),
+            { className: 'eh-sig-h', viewBox: `0 0 545 ${hViewH}`, 'aria-hidden': true, focusable: 'false' },
+            eventTicks(SIG, hRows, horizontalWire(hMidY), false),
+            unwiredRow(SIG, hUnwiredY, horizontalWire(hMidY), false),
+            h('path', { d: `M ${SIG.junctionX} ${hMidY} L ${hHooks.x} ${hMidY}`, className: 'eh-sig-trunk' }),
             h('path', {
               d: horizontalPulse,
               className: 'eh-signal-pulse',
               strokeDasharray: '26 4000',
               strokeDashoffset: 26,
             }),
-            h('circle', { cx: SIG.junctionX, cy: SIG.midY, r: 2, className: 'eh-sig-junction' }),
-            nodeBox(SIG, 'HOOKS', SIG.hooks, t('hooksNodeTitle', { n: hooks.length })),
-            h('text', { x: SIG.hooks.x + SIG.hooks.w / 2, y: SIG.hooks.y + SIG.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
+            h('circle', { cx: SIG.junctionX, cy: hMidY, r: 2, className: 'eh-sig-junction' }),
+            nodeBox(SIG, 'HOOKS', hHooks, t('hooksNodeTitle', { n: hooks.length })),
+            h('text', { x: hHooks.x + hHooks.w / 2, y: hHooks.y + SIG.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
             h('path', {
-              d: `M ${SIG.hooks.x + SIG.hooks.w} ${SIG.midY} L ${SIG.executor.x} ${SIG.midY}`,
+              d: `M ${hHooks.x + hHooks.w} ${hMidY} L ${hExecutor.x} ${hMidY}`,
               className: 'eh-sig-trunk',
             }),
-            executorNode(SIG),
+            executorNode(SIG, hExecutor),
           ),
           h(
             'svg',
-            { className: 'eh-sig-v', viewBox: '0 0 230 252', 'aria-hidden': true, focusable: 'false' },
-            eventTicks(SIGV, verticalWire),
-            h('path', { d: `M ${SIGV.junctionX} ${SIGV.junctionY} L ${SIGV.hooks.x + SIGV.hooks.w / 2} ${SIGV.hooks.y}`, className: 'eh-sig-trunk' }),
+            { className: 'eh-sig-v', viewBox: `0 0 240 ${vViewH}`, 'aria-hidden': true, focusable: 'false' },
+            eventTicks(SIGV, vRows, verticalWire(), true),
+            unwiredRow(SIGV, vUnwiredY, verticalWire(), true),
+            // The bus: one vertical trunk at the fixed x, from the first row
+            // down to the HOOKS rail it lands on, then rail-to-rail.
+            h('path', { d: `M ${SIGV.trunkX} ${vRows[0] ?? SIGV.row0} L ${SIGV.trunkX} ${vHooks.y}`, className: 'eh-sig-trunk' }),
             h('path', {
               d: verticalPulse,
               className: 'eh-signal-pulse',
               strokeDasharray: '26 4000',
               strokeDashoffset: 26,
             }),
-            h('circle', { cx: SIGV.junctionX, cy: SIGV.junctionY, r: 2, className: 'eh-sig-junction' }),
-            nodeBox(SIGV, 'HOOKS', SIGV.hooks, t('hooksNodeTitle', { n: hooks.length })),
-            h('text', { x: SIGV.hooks.x + SIGV.hooks.w / 2, y: SIGV.hooks.y + SIGV.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
+            h('circle', { cx: SIGV.trunkX, cy: vHooks.y, r: 2, className: 'eh-sig-junction' }),
+            nodeBox(SIGV, 'HOOKS', vHooks, t('hooksNodeTitle', { n: hooks.length })),
+            h('text', { x: vHooks.x + vHooks.w / 2, y: vHooks.y + SIGV.countDy, textAnchor: 'middle', className: 'eh-sig-count' }, String(hooks.length)),
             h('path', {
-              d: `M ${SIGV.junctionX} ${SIGV.hooks.y + SIGV.hooks.h} L ${SIGV.junctionX} ${SIGV.executor.y}`,
+              d: `M ${SIGV.trunkX} ${vHooks.y + vHooks.h} L ${SIGV.trunkX} ${vExecutor.y}`,
               className: 'eh-sig-trunk',
             }),
-            executorNode(SIGV),
+            executorNode(SIGV, vExecutor),
           ),
         ),
         h('figcaption', { className: 'eh-sr-only' }, caption),
@@ -783,9 +1043,10 @@ window.__ModuleLoader__.load({
           formatMs(run.durationMs),
         ].filter(Boolean).join(' · ')
         const output = [run.stdoutTail, run.stderrTail].filter(part => part && part.trim() !== '').join('\n')
+        // One mono uppercase line: status · exit · duration. The state stays
+        // on the dot carrier; the ink stays label-primary in both themes.
         return h('div', { className: 'eh-result' },
-          h('span', { className: `eh-verdict ${kind}` }, verdictText),
-          h('span', { className: 'eh-meta' }, details),
+          h('span', { className: `eh-verdict ${kind}` }, details ? `${verdictText} · ${details}` : verdictText),
           output ? h('pre', { className: 'eh-output' }, output.trimEnd()) : null)
       })()
 
@@ -819,7 +1080,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'eh-hookactions' },
             h(
               'button',
-              { type: 'button', className: 'eh-btn', onClick: run, disabled: running },
+              // The panel's one primary action: filled token surface, square
+              // marker, and the motion hover (token step + 1px lift + ring)
+              // defined in .eh-btn.primary. The ghost 配置说明 trigger keeps
+              // the transparent underline-sweep language, so the two never
+              // compete for the same visual weight.
+              { type: 'button', className: 'eh-btn primary', onClick: run, disabled: running },
               running ? h(Spinner) : null,
               running ? t('running') : t('runTest'),
             )),
@@ -846,14 +1112,24 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function HooksSection({ status, t, onRan }) {
+    function HooksSection({ status, t, onRan, onHelpClick, helpTriggerRef }) {
       const hooks = status && status.config ? status.config.hooks : []
       return h(
         'section',
         { className: 'eh-sec', 'aria-labelledby': 'eh-sec-hooks', style: { animationDelay: '45ms' } },
         h('h3', { id: 'eh-sec-hooks', className: 'eh-heading' },
-          t('hooksHeading'),
-          h('span', { className: 'eh-count' }, t('hooksCount', { n: hooks.length }))),
+          h(SecKick, { n: '01', label: t('hooksHeading') }),
+          h('span', { className: 'eh-count' }, t('hooksCount', { n: hooks.length })),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'eh-btn ghost eh-help-trigger',
+              onClick: onHelpClick,
+              ref: helpTriggerRef,
+            },
+            t('configHelpTrigger'),
+          )),
         hooks.length === 0
           ? h('div', { className: 'eh-empty' }, t('hooksEmpty'))
           : h('ul', { className: 'eh-list' },
@@ -875,6 +1151,10 @@ window.__ModuleLoader__.load({
       // animation; the first paint treats every existing run as already
       // settled so the panel does not bounce on load.
       const freshIds = useFreshRuns(recent).map(run => run.id)
+      // Sparkline scale: the longest recorded run owns the full track, every
+      // other bar is proportional to it, clamped at 8% so a 1ms run still
+      // shows a sliver of ink.
+      const maxMs = Math.max(1, ...recent.map(run => Number(run.durationMs) || 0))
       const toggle = id => {
         setOpenIds(previous => {
           const next = new Set(previous)
@@ -887,7 +1167,7 @@ window.__ModuleLoader__.load({
         'section',
         { className: 'eh-sec', 'aria-labelledby': 'eh-sec-recent', style: { animationDelay: '90ms' } },
         h('h3', { id: 'eh-sec-recent', className: 'eh-heading' },
-          t('recentHeading'),
+          h(SecKick, { n: '03', label: t('recentHeading') }),
           h('span', { className: 'eh-count' }, t('runsLabel', { n: recent.length }))),
         newestFirst.length === 0
           ? h('div', { className: 'eh-empty' }, t(hookCount === 0 ? 'recentEmptyNoHooks' : 'recentEmptyWithHooks'))
@@ -898,25 +1178,48 @@ window.__ModuleLoader__.load({
               const expanded = openIds.has(run.id)
               const outputId = safeDomId('eh-out-', run.id)
               const output = [run.stdoutTail, run.stderrTail].filter(part => part && part.trim() !== '').join('\n')
+              // Sparkline: the bar IS the duration, scaled to the longest
+              // recorded run (longest = 100%, floor 8%); exit / status and
+              // duration ride beside it as mono uppercase text.
+              const pct = Math.max(8, Math.round(((Number(run.durationMs) || 0) / maxMs) * 100))
+              const stat = [
+                run.code !== null && run.code !== undefined ? t('exitLabel', { code: run.code }) : null,
+                run.signal ? t('signalLabel', { signal: run.signal }) : null,
+                run.timedOut ? t('resultTimeout') : null,
+                formatMs(run.durationMs),
+              ].filter(Boolean).join(' · ')
               return h(
                 'li',
                 {
                   key: run.id,
                   className:
-                    (run.ok ? 'eh-run' : 'eh-run fail') +
+                    (run.ok ? 'eh-run' : run.timedOut ? 'eh-run timeout' : 'eh-run fail') +
                     (freshIds.includes(run.id) ? ' eh-run-new' : ''),
                 },
                 h('span', { className: 'eh-time' }, formatTime(run.time)),
-                h(Chip, null, run.event),
-                h('span', { className: 'eh-hookname' }, run.hook),
-                output
-                  ? h(
-                    'button',
-                    { type: 'button', className: 'eh-btn ghost', onClick: () => toggle(run.id), 'aria-expanded': expanded, 'aria-controls': outputId },
-                    expanded ? t('hideOutput') : t('showOutput'),
-                  )
-                  : null,
-                h('span', { className: 'eh-duration' }, formatMs(run.durationMs)),
+                h('span', { className: 'eh-run-rail', 'aria-hidden': true }),
+                h(
+                  'div',
+                  { className: 'eh-run-body' },
+                  h('span', { className: 'eh-run-label', title: `${run.event} · ${run.hook}` }, `${run.event} · ${run.hook}`),
+                  output
+                    ? h(
+                      'button',
+                      { type: 'button', className: 'eh-btn ghost', onClick: () => toggle(run.id), 'aria-expanded': expanded, 'aria-controls': outputId },
+                      expanded ? t('hideOutput') : t('showOutput'),
+                    )
+                    : null,
+                  h(
+                    'span',
+                    { className: 'eh-run-meter' },
+                    h(
+                      'span',
+                      { className: 'eh-run-meter-track', 'aria-hidden': true },
+                      h('span', { className: 'eh-run-meter-bar', style: { width: `${pct}%` } }),
+                    ),
+                    h('span', { className: 'eh-run-stat' }, stat),
+                  ),
+                ),
                 // Always mounted when output exists so the collapse can
                 // animate height; closed state is visibility-hidden for AT.
                 output
@@ -940,7 +1243,7 @@ window.__ModuleLoader__.load({
       return h(
         'section',
         { className: 'eh-sec', 'aria-labelledby': 'eh-sec-dict', style: { animationDelay: '135ms' } },
-        h('h3', { id: 'eh-sec-dict', className: 'eh-heading' }, t('dictionaryHeading')),
+        h('h3', { id: 'eh-sec-dict', className: 'eh-heading' }, h(SecKick, { n: '04', label: t('dictionaryHeading') })),
         h(
           'dl',
           { className: 'eh-dict' },
@@ -954,9 +1257,15 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // Copyable-example plumbing shared by the Configuration section.
+    // Copyable-example plumbing shared by the Configuration section. The
+    // visible label doubles as the button's accessible name; a polite live
+    // region beside it announces the outcome for assistive tech. Every
+    // clipboard path failing degrades to a visible 复制失败 / Copy failed
+    // label instead of silence, and a pending timer never outlives the mount.
     function CopyButton({ text, t }) {
-      const [copied, setCopied] = useState(false)
+      const [feedback, setFeedback] = useState(null) // null | 'copied' | 'failed'
+      const timer = useRef(null)
+      useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
       const copy = async () => {
         let ok = false
         try {
@@ -978,20 +1287,33 @@ window.__ModuleLoader__.load({
             ok = false
           }
         }
-        if (ok) {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1_600)
-        }
+        if (timer.current) clearTimeout(timer.current)
+        setFeedback(ok ? 'copied' : 'failed')
+        timer.current = setTimeout(() => setFeedback(null), ok ? 1_600 : 2_400)
       }
+      const label = feedback === 'copied' ? t('copied') : feedback === 'failed' ? t('copyFailed') : t('copy')
       return h(
-        'button',
-        { type: 'button', className: 'eh-btn ghost', onClick: copy },
-        h('span', { className: copied ? 'eh-feedback-new' : undefined }, copied ? t('copied') : t('copy')),
+        React.Fragment,
+        null,
+        h(
+          'button',
+          { type: 'button', className: 'eh-btn ghost', onClick: copy },
+          h('span', { className: feedback ? 'eh-feedback-new' : undefined }, label),
+        ),
+        h(
+          'span',
+          { className: 'eh-live', role: 'status', 'aria-live': 'polite' },
+          feedback === 'copied' ? t('copiedAnnounce') : feedback === 'failed' ? t('copyFailedAnnounce') : '',
+        ),
       )
     }
 
-    // "Event → code": every event in one pass — which hooks handle it and
-    // the first line of each hook's script; unconfigured events say so.
+    // "Event → code": every event in one pass — which hooks handle it (the
+    // ×n count keeps the handling-hook number on the same aligned column as
+    // every other row) and the first line of each hook's script. Every row
+    // is one .eh-map-item grid, so event names, counts and code lines share
+    // identical column widths; unconfigured events render a single nowrap
+    // label that never wraps or orphans.
     function EventCodeMap({ status, t }) {
       const config = status && status.config ? status.config : null
       const hooks = config ? config.hooks : []
@@ -1005,17 +1327,19 @@ window.__ModuleLoader__.load({
       return h(
         'section',
         { className: 'eh-sec', 'aria-labelledby': 'eh-sec-map', style: { animationDelay: '68ms' } },
-        h('h3', { id: 'eh-sec-map', className: 'eh-heading' }, t('eventCodeMapHeading')),
+        h('h3', { id: 'eh-sec-map', className: 'eh-heading' }, h(SecKick, { n: '02', label: t('eventCodeMapHeading') })),
         h(
           'dl',
-          { className: 'eh-dict' },
+          { className: 'eh-map' },
           EVENT_NAMES.map(event => {
             const handles = byEvent.get(event) || []
             return h(
               'div',
-              { key: event, className: 'eh-dictitem' },
-              h('dt', null, h(Chip, { tone: handles.length > 0 ? 'hot' : 'cold' }, event)),
-              h('dd', null,
+              { key: event, className: 'eh-map-item' },
+              h('dt', { className: 'eh-map-ev' },
+                h(Chip, { tone: handles.length > 0 ? 'hot' : 'cold' }, event),
+                h('span', { className: 'eh-map-count' }, `×${handles.length}`)),
+              h('dd', { className: 'eh-map-val' },
                 handles.length === 0
                   ? h('span', { className: 'eh-map-none' }, t('noHookForEvent'))
                   : handles.map(hook => h(
@@ -1033,30 +1357,140 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // Configuration: the hooks are user code; these copyable examples show
-    // the two shapes a hook takes. The forward example quotes a local
-    // endpoint the USER runs — the plugin neither ships nor knows about it.
-    function ConfigurationSection({ t }) {
+    // Configuration help: the examples moved out of the home page into this
+    // on-demand modal (opened from the Hooks heading). It is a real dialog:
+    // role="dialog" + aria-modal, Esc closes it, Tab is trapped inside, and
+    // the caller restores focus to the trigger button on close. The forward
+    // example quotes a local endpoint the USER runs — the plugin neither
+    // ships nor knows about it.
+    // Example code pane: the block keeps its internal horizontal scroll, and
+    // a thin scrollbar plus a right-edge fade are the visible scroll cues.
+    // The fade only shows while content remains to the right (scroll-state
+    // classes on the wrapper), so short examples stay clean.
+    function ScriptPane({ children }) {
+      const ref = useRef(null)
+      const [scroll, setScroll] = useState({ scrollable: false, atEnd: true })
+      useEffect(() => {
+        // The wrapper itself never scrolls: the scrollable block is the child
+        // it wraps (the <pre>). Measuring or listening on the wrapper would
+        // see a box that always fits its content.
+        const wrapper = ref.current
+        const node = wrapper ? (wrapper.firstElementChild || wrapper) : null
+        if (!node) return undefined
+        const update = () => {
+          const scrollable = node.scrollWidth > node.clientWidth + 1
+          const atEnd = node.scrollLeft + node.clientWidth >= node.scrollWidth - 1
+          setScroll(previous => (previous.scrollable === scrollable && previous.atEnd === atEnd ? previous : { scrollable, atEnd }))
+        }
+        update()
+        node.addEventListener('scroll', update, { passive: true })
+        window.addEventListener('resize', update)
+        // The dialog opens with a size animation, so the first measurement can
+        // happen before the block has its final width; a ResizeObserver on the
+        // block itself catches that (and any reflow) without polling.
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+        if (observer) observer.observe(node)
+        return () => {
+          node.removeEventListener('scroll', update)
+          window.removeEventListener('resize', update)
+          if (observer) observer.disconnect()
+        }
+      }, [])
+      const className = 'eh-script-fade'
+        + (scroll.scrollable ? ' is-scrollable' : '')
+        + (scroll.scrollable && scroll.atEnd ? ' is-at-end' : '')
+      return h('div', { className, ref }, children)
+    }
+
+    const DIALOG_FOCUSABLE = 'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])'
+
+    function ConfigHelpDialog({ open, onClose, t }) {
+      const dialogRef = useRef(null)
+
+      useEffect(() => {
+        if (!open) return undefined
+        const node = dialogRef.current
+        if (!node) return undefined
+        const focusables = () => Array.from(node.querySelectorAll(DIALOG_FOCUSABLE))
+          .filter(element => !element.disabled && element.getClientRects().length > 0)
+        // Move focus into the dialog: the close button first, so keyboard
+        // users can act immediately and Esc is discoverable.
+        const initial = focusables()[0]
+        if (initial) initial.focus()
+        else node.focus()
+        const onKeyDown = event => {
+          if (event.key === 'Escape') {
+            // Close only this dialog: capture-phase stop keeps the same
+            // keypress from reaching the host settings dialog underneath.
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const items = focusables()
+          if (items.length === 0) {
+            event.preventDefault()
+            node.focus()
+            return
+          }
+          const first = items[0]
+          const last = items[items.length - 1]
+          const active = document.activeElement
+          if (event.shiftKey && (active === first || active === node)) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+      }, [open, onClose])
+
+      if (!open) return null
       const examples = [
         { key: 'forward', heading: t('exampleForwardHeading'), code: t('exampleForwardCode') },
         { key: 'log', heading: t('exampleLogHeading'), code: t('exampleLogCode') },
       ]
       return h(
-        'section',
-        { className: 'eh-sec', 'aria-labelledby': 'eh-sec-config', style: { animationDelay: '180ms' } },
-        h('h3', { id: 'eh-sec-config', className: 'eh-heading' }, t('configHeading')),
-        h('p', { className: 'eh-note' }, t('configNote')),
-        examples.map((example, index) => h(
+        'div',
+        {
+          className: 'eh-modal-backdrop',
+          onClick: event => {
+            if (event.target === event.currentTarget) onClose()
+          },
+        },
+        h(
           'div',
-          { key: example.key, className: 'eh-config-example', style: index === 0 ? undefined : { marginTop: 12 } },
+          {
+            className: 'eh-modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'eh-config-help-title',
+            ref: dialogRef,
+            tabIndex: -1,
+          },
           h(
-            'h4',
-            { className: 'eh-heading', style: { marginBottom: 6 } },
-            example.heading,
-            h(CopyButton, { text: example.code, t }),
+            'div',
+            { className: 'eh-modal-head' },
+            h('h4', { id: 'eh-config-help-title', className: 'eh-modal-title' }, t('configHeading')),
+            h('button', { type: 'button', className: 'eh-btn ghost', onClick: onClose }, t('close')),
           ),
-          h('pre', { className: 'eh-script' }, example.code),
-        )),
+          h('p', { className: 'eh-note' }, t('configNote')),
+          examples.map((example, index) => h(
+            'div',
+            { key: example.key, className: 'eh-config-example', style: index === 0 ? undefined : { marginTop: 12 } },
+            h(
+              'h4',
+              { className: 'eh-heading', style: { marginBottom: 6 } },
+              example.heading,
+              h(CopyButton, { text: example.code, t }),
+            ),
+            h(ScriptPane, null, h('pre', { className: 'eh-script' }, example.code)),
+          )),
+        ),
       )
     }
 
@@ -1065,8 +1499,56 @@ window.__ModuleLoader__.load({
     function makeSection(t) {
       function Section() {
         const [state, setState] = useState({ status: null, error: '', checking: false })
+        // Configuration-help dialog: opened from the Hooks heading button,
+        // closed back onto that same button so keyboard focus never lands
+        // on a removed node.
+        const [helpOpen, setHelpOpen] = useState(false)
+        const helpTriggerRef = useRef(null)
         const mounted = useRef(true)
         useEffect(() => () => { mounted.current = false }, [])
+
+        // Focus management on tab selection: this panel mounts only when its
+        // settings tab is selected, and the host keeps focus on its own nav
+        // cell — so the first Tab stop would leave the panel entirely (the
+        // host sidebar). One frame after mount, move focus to the panel
+        // title (tabIndex=-1: a programmatic landing spot, never a tab stop,
+        // no visible focus ring for the programmatic move). From there the
+        // first Tab enters the panel's own focus chain, which starts at the
+        // skip link. The visibility retry covers a host that mounts the
+        // section before its container is laid out.
+        const titleRef = useRef(null)
+        useEffect(() => {
+          let frame = 0
+          let tries = 0
+          const focusTitle = () => {
+            const node = titleRef.current
+            if (!node) return
+            if (node.getClientRects().length === 0) {
+              if (tries++ < 10) frame = requestAnimationFrame(focusTitle)
+              return
+            }
+            node.focus()
+          }
+          frame = requestAnimationFrame(focusTitle)
+          return () => cancelAnimationFrame(frame)
+        }, [])
+
+        // Skip-link activation: focus the main content container (and bring
+        // it into view) without touching the URL hash — the host is an SPA
+        // and a hash write would leak into its routing.
+        const skipToMain = useCallback(event => {
+          event.preventDefault()
+          const target = document.getElementById('eh-main')
+          if (!target) return
+          target.focus({ preventScroll: true })
+          target.scrollIntoView({ block: 'start' })
+        }, [])
+
+        const closeHelp = useCallback(() => {
+          setHelpOpen(false)
+          const trigger = helpTriggerRef.current
+          if (trigger && typeof trigger.focus === 'function') trigger.focus()
+        }, [])
 
         const refresh = useCallback(async () => {
           setState(previous => ({ ...previous, checking: true }))
@@ -1115,36 +1597,44 @@ window.__ModuleLoader__.load({
             'section',
             { className: 'eh-sec eh-head', 'aria-labelledby': 'eh-panel-title' },
             h('div', null,
-              h('h2', { id: 'eh-panel-title', className: 'eh-title' }, t('title')),
+              h('h2', { id: 'eh-panel-title', className: 'eh-title', tabIndex: -1, ref: titleRef }, t('title')),
               h('p', { className: 'eh-tagline' }, t('tagline'))),
             h(StatusPill, { status, t }),
           ),
-          state.error && status === null
-            ? h('div', { className: 'eh-error', role: 'alert' },
-              h('span', null, t('loadFailed')),
-              h('span', { className: 'eh-meta' }, state.error),
-              h('span', { className: 'eh-spacer' }),
-              h('button', { type: 'button', className: 'eh-btn', onClick: refresh }, t('retry')))
-            : status
-              ? h(React.Fragment, null,
-                h(Overview, { status, t }),
-                h(SignalMap, { status, t }),
-                h(HooksSection, { status, t, onRan: refresh }),
-                h(EventCodeMap, { status, t }),
-                h(RecentSection, { status, t }),
-                h(DictionarySection, { status, t }),
-                h(ConfigurationSection, { t }))
-              : h(React.Fragment, null,
-                // First paint: the KPI grid and section shells render right
-                // away with placeholder numerals, so the fetch swap keeps the
-                // same geometry (no skeleton-to-content layout jump).
-                h(Overview, { status: null, t, placeholder: true }),
-                h('section', { className: 'eh-sec', 'aria-labelledby': 'eh-sec-hooks', style: { animationDelay: '45ms' } },
-                  h('h3', { id: 'eh-sec-hooks', className: 'eh-heading' }, t('hooksHeading')),
-                  h('div', { className: 'eh-empty' }, t('checking'))),
-                h('section', { className: 'eh-sec', 'aria-labelledby': 'eh-sec-recent', style: { animationDelay: '90ms' } },
-                  h('h3', { id: 'eh-sec-recent', className: 'eh-heading' }, t('recentHeading')),
-                  h('div', { className: 'eh-empty' }, t('checking')))),
+          // The panel's first focusable element: a skip link (visually
+          // hidden until focused) that jumps to the main content container.
+          h('a', { className: 'eh-skip', href: '#eh-main', onClick: skipToMain }, t('skipToMain')),
+          h(
+            'div',
+            { id: 'eh-main', className: 'eh-main', tabIndex: -1 },
+            state.error && status === null
+              ? h('div', { className: 'eh-error', role: 'alert' },
+                h('span', null, t('loadFailed')),
+                h('span', { className: 'eh-meta' }, state.error),
+                h('span', { className: 'eh-spacer' }),
+                h('button', { type: 'button', className: 'eh-btn', onClick: refresh }, t('retry')))
+              : status
+                ? h(React.Fragment, null,
+                  h(Overview, { status, t }),
+                  h(SignalMap, { status, t }),
+                  h(HooksSection, { status, t, onRan: refresh, onHelpClick: () => setHelpOpen(true), helpTriggerRef }),
+                  h(EventCodeMap, { status, t }),
+                  h(RecentSection, { status, t }),
+                  h(DictionarySection, { status, t }))
+                : h(React.Fragment, null,
+                  // First paint: the instrument tile and section shells render
+                  // right away with placeholder numerals, so the fetch swap
+                  // keeps the same geometry (no skeleton-to-content layout
+                  // jump).
+                  h(Overview, { status: null, t, placeholder: true }),
+                  h('section', { className: 'eh-sec', 'aria-labelledby': 'eh-sec-hooks', style: { animationDelay: '45ms' } },
+                    h('h3', { id: 'eh-sec-hooks', className: 'eh-heading' }, h(SecKick, { n: '01', label: t('hooksHeading') })),
+                    h('div', { className: 'eh-empty' }, t('checking'))),
+                  h('section', { className: 'eh-sec', 'aria-labelledby': 'eh-sec-recent', style: { animationDelay: '90ms' } },
+                    h('h3', { id: 'eh-sec-recent', className: 'eh-heading' }, h(SecKick, { n: '03', label: t('recentHeading') })),
+                    h('div', { className: 'eh-empty' }, t('checking')))),
+          ),
+          h(ConfigHelpDialog, { open: helpOpen, onClose: closeHelp, t }),
         )
       }
       return Section
