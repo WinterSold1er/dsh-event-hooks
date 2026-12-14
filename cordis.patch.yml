@@ -5,6 +5,15 @@
 # plugin does not provide, start, or know about that service — change the
 # script to any command to deliver events however you like. A failing
 # hook never affects DSH. Add more entries under `hooks:` below.
+#
+# The shipped forward-events hook POSTs {title, content, targetPackage,
+# source}. targetPackage decides which app the notification belongs to
+# on the phone: it shows up under that app's icon/name, and tapping it
+# opens that app. Delivery is environment-configurable (all three are
+# optional; the defaults below are this machine's local values):
+#   DSH_NOTIFY_URL            POST endpoint       (default: http://127.0.0.1:18765/send)
+#   DSH_NOTIFY_TARGET_PACKAGE target app package  (default: com.wintersold1er.dshportal)
+#   DSH_NOTIFY_SOURCE         payload source tag  (default: dsh-event-hooks)
 - insert:
     - id: event-hooks
       name: dsh-event-hooks
@@ -14,13 +23,18 @@
           python: /usr/bin/python3
           shell: /bin/bash
         hooks:
-          # Your own code, forwarded to your own local service.
+          # Your own code, forwarded to your own local service. Every POST
+          # body is {title, content, targetPackage, source}: targetPackage
+          # marks the notification as belonging to that app on the phone
+          # (its icon and name), and tapping it opens that app. Endpoint,
+          # target app and source tag are overridable through the
+          # DSH_NOTIFY_* variables documented above.
           - name: forward-events
             events: [turn-complete, needs-input, needs-approval]
             runtime: python
             timeoutMs: 8000
             script: |
-              import json, os, sys
+              import json, os, re, sys
               import urllib.request
 
               try:
@@ -44,16 +58,36 @@
                       if not content:
                           content = event or 'DSH 事件'
 
+                  url = os.environ.get('DSH_NOTIFY_URL', 'http://127.0.0.1:18765/send')
+                  target_package = os.environ.get(
+                      'DSH_NOTIFY_TARGET_PACKAGE', 'com.wintersold1er.dshportal')
+                  source = os.environ.get('DSH_NOTIFY_SOURCE', 'dsh-event-hooks')
+
                   request = urllib.request.Request(
-                      'http://127.0.0.1:18765/send',
-                      data=json.dumps({'title': title, 'content': content}).encode('utf-8'),
+                      url,
+                      data=json.dumps({
+                          'title': title,
+                          'content': content,
+                          'targetPackage': target_package,
+                          'source': source,
+                      }).encode('utf-8'),
                       headers={'Content-Type': 'application/json'},
                       method='POST',
                   )
                   with urllib.request.urlopen(request, timeout=3) as response:
-                      response.read()
-              except Exception:
-                  pass  # a failing hook must never affect DSH
+                      # Capped read: the response body is the local service's
+                      # small JSON; the cap keeps a configurable endpoint from
+                      # pumping unbounded data into hook memory.
+                      response.read(1024)
+              except Exception as error:
+                  # A failing hook must never affect DSH: keep exit 0, but
+                  # leave one short reason on stderr (the plugin panel's
+                  # recent-runs list shows it) with any URL credentials
+                  # scrubbed out of the line.
+                  reason = f'{type(error).__name__}: {error}'
+                  reason = re.sub(r'//[^/@\s]+@', '//', reason)
+                  reason = re.sub(r'\?\S*', '', reason)
+                  sys.stderr.write('forward-events: ' + reason[:160] + '\n')
               sys.exit(0)
           # Add more hooks here: each entry needs name, events, runtime
           # (python or shell) and script or file. Example — pure local

@@ -41,7 +41,8 @@ The plugin renders a panel inside the DSH Web GUI — no separate web page:
 - `test/` — `node --test` suite: `config.test.mjs`, `executor.test.mjs`,
   `host.test.mjs`, `text.test.mjs`, `ui-routes.test.mjs`, `client.test.mjs`,
   `patch.test.mjs` (the shipped `cordis.patch.yml` must stay loadable by the
-  real `normalizeConfig`).
+  real `normalizeConfig`), `forward-events.test.mjs` (the shipped hook must
+  really deliver the envelope to a local sink).
 
 ## Install
 
@@ -51,7 +52,11 @@ inserts the `event-hooks` row with working defaults: one enabled
 `forward-events` hook (python) that POSTs each event as JSON to
 `http://127.0.0.1:18765/send` — a local service **you** run yourself; the
 plugin neither provides nor starts it, and a failing hook never affects DSH.
-Replace or extend `hooks:` in `cordis.patch.yml` with your own code.
+The POST body is `{title, content, targetPackage, source}`, and the
+endpoint, target app and source tag are environment-configurable
+(`DSH_NOTIFY_URL`, `DSH_NOTIFY_TARGET_PACKAGE`, `DSH_NOTIFY_SOURCE` — see
+the comments in `cordis.patch.yml`). Replace or extend `hooks:` with your
+own code.
 
 ## Verify
 
@@ -74,7 +79,14 @@ service, or delivery setup a hook talks to is yours, the plugin neither
 ships nor knows about it.
 
 - Forward an event to your own local endpoint (a service you run yourself;
-  the plugin does not provide or start it):
+  the plugin does not provide or start it). The shipped `forward-events`
+  hook POSTs `{title, content, targetPackage, source}`: `targetPackage`
+  decides which app the notification belongs to on the phone — it shows up
+  under that app's icon and name, and tapping it opens that app. Endpoint,
+  target app and source tag come from the environment with local-machine
+  defaults (`DSH_NOTIFY_URL` → `http://127.0.0.1:18765/send`,
+  `DSH_NOTIFY_TARGET_PACKAGE` → `com.wintersold1er.dshportal`,
+  `DSH_NOTIFY_SOURCE` → `dsh-event-hooks`):
 
   ```yaml
   hooks:
@@ -83,9 +95,9 @@ ships nor knows about it.
       runtime: shell
       timeoutMs: 5000
       script: |
-        curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
+        curl -sS -m 5 -X POST "${DSH_NOTIFY_URL:-http://127.0.0.1:18765/send}" \
           -H 'Content-Type: application/json' \
-          -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
+          -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\",\"targetPackage\":\"${DSH_NOTIFY_TARGET_PACKAGE:-com.wintersold1er.dshportal}\"}"
   ```
 
 - A generic hook with no network involved (append one line per event):

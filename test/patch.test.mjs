@@ -123,10 +123,10 @@ test('patch: the shipped forward-events hook normalizes cleanly', () => {
     assert.equal(hook.runtime, 'python')
     assert.equal(hook.timeoutMs, 8000)
 
-    // Delivery contract: zero-dependency python, POSTs the {title, content}
-    // envelope to the user's own local service, short socket timeout, and
-    // every failure swallowed with exit 0 so a dead endpoint never touches
-    // DSH.
+    // Delivery contract: zero-dependency python, POSTs the
+    // {title, content, targetPackage, source} envelope to the user's own
+    // local service, short socket timeout, and every failure swallowed with
+    // exit 0 so a dead endpoint never touches DSH.
     const script = hook.script
     assert.match(script, /import urllib\.request/)
     assert.match(script, /http:\/\/127\.0\.0\.1:18765\/send/)
@@ -137,6 +137,11 @@ test('patch: the shipped forward-events hook normalizes cleanly', () => {
       assert.match(script, new RegExp(env), `script must read ${env}`)
     }
     assert.match(script, /'DSH · ' \+/, 'title must carry the DSH · prefix')
+    // The normalized hook's script must build the full envelope the docs
+    // advertise: {title, content, targetPackage, source}.
+    for (const field of ['title', 'content', 'targetPackage', 'source']) {
+      assert.match(script, new RegExp(`'${field}':`), `POST body must carry '${field}'`)
+    }
   })
 })
 

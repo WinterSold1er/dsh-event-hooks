@@ -88,14 +88,21 @@ The examples below are user-side examples:
 hooks:
   # User-side example: forward the event to your own local endpoint — a
   # service you run yourself. The plugin does not provide or start it.
+  # The body carries targetPackage so the phone-side notification lands
+  # under that app's identity (icon/name); tapping it opens that app.
+  # Endpoint / target app / source tag are environment-configurable with
+  # local-machine defaults:
+  #   DSH_NOTIFY_URL            (default http://127.0.0.1:18765/send)
+  #   DSH_NOTIFY_TARGET_PACKAGE (default com.wintersold1er.dshportal)
+  #   DSH_NOTIFY_SOURCE         (default dsh-event-hooks)
   - name: forward-event
     events: [turn-complete, needs-input]
     runtime: shell
     timeoutMs: 5000
     script: |
-      curl -sS -m 5 -X POST http://127.0.0.1:18765/send \
+      curl -sS -m 5 -X POST "${DSH_NOTIFY_URL:-http://127.0.0.1:18765/send}" \
         -H 'Content-Type: application/json' \
-        -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\"}"
+        -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\",\"targetPackage\":\"${DSH_NOTIFY_TARGET_PACKAGE:-com.wintersold1er.dshportal}\",\"source\":\"dsh-event-hooks\"}"
 
   # Generic example: pure local work, no network involved.
   - name: log-turns
