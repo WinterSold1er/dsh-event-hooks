@@ -228,7 +228,23 @@ test('docs example: the full field set really arrives at the sink', async t => {
     // The documented example values, exactly as the docs describe them.
     assert.equal(body.title, 'DSH · turn complete')
     assert.equal(body.content, '已完成重构')
-    assert.equal(body.subText, 'session 03d544f7 · turn 3')
+    // subText is a compact JSON protocol object (v=1). Parse the bytes the
+    // sink ACTUALLY received and check every field against the inputs;
+    // empty DSH_REASON / DSH_TIME must not appear as keys.
+    assert.equal(typeof body.subText, 'string', 'subText must always be sent as a string')
+    assert.equal(
+      body.subText,
+      '{"v":1,"event":"turn-complete","session":"session-03d544f7abc","turn":3,"cwd":"/home/csy/work"}',
+      'subText must be compact JSON (separators without spaces), field order v/event/session/turn/cwd',
+    )
+    const meta = JSON.parse(body.subText)
+    assert.equal(meta.v, 1)
+    assert.equal(meta.event, 'turn-complete')
+    assert.equal(meta.session, 'session-03d544f7abc', 'session carries the raw DSH_SESSION_ID')
+    assert.equal(meta.turn, 3, 'a purely numeric turn becomes an int')
+    assert.equal(meta.cwd, '/home/csy/work')
+    assert.equal('reason' in meta, false, 'empty DSH_REASON must be omitted')
+    assert.equal('time' in meta, false, 'empty DSH_TIME must be omitted')
     assert.equal(body.targetPackage, 'com.example.app')
     assert.equal(body.launchPackage, 'com.example.app', 'launchPackage defaults to targetPackage')
     assert.equal(body.channelId, 'dsh_events')
@@ -247,7 +263,7 @@ test('docs example: the full field set really arrives at the sink', async t => {
   }
 })
 
-test('docs example: needs-input importance, title mapping and the no-subText case', async t => {
+test('docs example: needs-input importance, title mapping and the subText protocol', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
   const hook = await loadDocExampleHook()
 
@@ -255,7 +271,8 @@ test('docs example: needs-input importance, title mapping and the no-subText cas
   try {
     const url = `http://127.0.0.1:${sink.port}/send`
 
-    // needs-input keeps the question text as content and raises importance.
+    // needs-input keeps the question text as content and raises importance;
+    // its subText is still the JSON protocol object built from the inputs.
     let result = await runScript(hook.script, {
       DSH_NOTIFY_URL: url,
       DSH_EVENT: 'needs-input',
@@ -266,9 +283,19 @@ test('docs example: needs-input importance, title mapping and the no-subText cas
     assert.equal(body.title, 'DSH · needs input')
     assert.equal(body.content, '选择哪个方案？')
     assert.equal(body.importance, 4, 'needs-input default importance is 4')
+    let meta = JSON.parse(body.subText)
+    assert.equal(meta.v, 1)
+    assert.equal(meta.event, 'needs-input')
+    assert.equal(meta.session, 'session-03d544f7abc')
+    assert.equal(meta.turn, 3)
+    assert.equal(meta.cwd, '/home/csy/work')
+    assert.equal('reason' in meta, false)
+    assert.equal('time' in meta, false)
 
     // An event outside the short-name map passes its raw name through, and
-    // with neither session id nor turn the subText field is omitted.
+    // with session/turn/cwd all empty subText is STILL sent — it carries
+    // exactly v and event, and every empty field is omitted (no empty
+    // strings, no placeholder keys).
     result = await runScript(hook.script, {
       DSH_NOTIFY_URL: url,
       DSH_EVENT: 'turn-error',
@@ -276,12 +303,76 @@ test('docs example: needs-input importance, title mapping and the no-subText cas
       DSH_SESSION_ID: '',
       DSH_TURN: '',
       DSH_SESSION_CWD: '',
+      DSH_REASON: '',
+      DSH_TIME: '',
     })
     assert.equal(result.code, 0)
     body = JSON.parse(sink.received.at(-1).body)
     assert.equal(body.title, 'DSH · turn-error')
-    assert.equal('subText' in body, false, 'subText must be omitted when there is no session and no turn')
+    assert.equal(body.subText, '{"v":1,"event":"turn-error"}', 'subText is always sent, minimal form carries only v/event')
+    meta = JSON.parse(body.subText)
+    assert.deepEqual(meta, { v: 1, event: 'turn-error' }, 'no empty-valued key may appear in subText')
     assert.equal(body.content, 'turn-error', 'content falls back to the event name')
+
+    // A non-numeric turn stays a string; reason/time appear exactly when
+    // their DSH_* variables are non-empty.
+    result = await runScript(hook.script, {
+      DSH_NOTIFY_URL: url,
+      DSH_EVENT: 'turn-blocked',
+      DSH_SUMMARY: '',
+      DSH_SESSION_ID: '',
+      DSH_TURN: 'abc',
+      DSH_SESSION_CWD: '',
+      DSH_REASON: 'forked',
+      DSH_TIME: '2026-12-15T00:20:00+08:00',
+    })
+    assert.equal(result.code, 0)
+    body = JSON.parse(sink.received.at(-1).body)
+    meta = JSON.parse(body.subText)
+    assert.equal(meta.v, 1)
+    assert.equal(meta.event, 'turn-blocked')
+    assert.equal(meta.turn, 'abc', 'a non-numeric turn stays a string')
+    assert.equal(meta.reason, 'forked')
+    assert.equal(meta.time, '2026-12-15T00:20:00+08:00')
+    assert.equal('session' in meta, false, 'empty session must be omitted')
+    assert.equal('cwd' in meta, false, 'empty cwd must be omitted')
+  } finally {
+    await stopSink(sink)
+  }
+})
+
+test('docs example: a non-ASCII numeric turn stays a string and the hook still delivers', async t => {
+  if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
+  const hook = await loadDocExampleHook()
+
+  // '²'.isdigit() is True in Python, but int('²') raises ValueError — a
+  // script that converts on isdigit() alone would crash mid-build, skip the
+  // POST entirely and log a failure. The documented script must guard with
+  // isascii() too, keep the raw string, and still deliver with exit 0.
+  const sink = await startSink()
+  try {
+    const result = await runScript(hook.script, {
+      DSH_NOTIFY_URL: `http://127.0.0.1:${sink.port}/send`,
+      DSH_EVENT: 'turn-complete',
+      DSH_SUMMARY: '',
+      DSH_SESSION_ID: '',
+      DSH_TURN: '²',
+      DSH_SESSION_CWD: '',
+      DSH_REASON: '',
+      DSH_TIME: '',
+    })
+    assert.equal(result.code, 0, `hook must exit 0, stderr: ${result.stderr}`)
+    assert.equal(result.stderr, '', 'a successful delivery must not write to stderr')
+    assert.equal(sink.received.length, 1, 'exactly one POST must arrive (no crash, no skipped delivery)')
+
+    const body = JSON.parse(sink.received.at(-1).body)
+    assert.equal(typeof body.subText, 'string')
+    const meta = JSON.parse(body.subText)
+    assert.equal(meta.v, 1)
+    assert.equal(meta.event, 'turn-complete')
+    assert.equal(meta.turn, '²', 'a non-ASCII digit string must stay the raw string, never int()')
+    assert.equal('session' in meta, false)
+    assert.equal('cwd' in meta, false)
   } finally {
     await stopSink(sink)
   }

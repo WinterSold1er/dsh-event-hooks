@@ -134,14 +134,25 @@ hooks:
               if not content:
                   content = event or 'DSH event'
 
-          if session_id.startswith('session-'):
-              session_id = session_id[len('session-'):]
-          sub_parts = []
+          # subText is an extensible protocol carrier: a compact JSON string
+          # (protocol v=1). Fields: event is always present; session/turn/
+          # reason/time/cwd appear only when their DSH_* variable is
+          # non-empty (empty values are omitted); turn becomes an int when
+          # it is purely ASCII-numeric and stays a string otherwise.
+          meta = {'v': 1, 'event': event}
           if session_id:
-              sub_parts.append(f'session {session_id[:8]}')
+              meta['session'] = session_id
           if turn:
-              sub_parts.append(f'turn {turn}')
-          sub_text = ' · '.join(sub_parts)
+              meta['turn'] = int(turn) if turn.isascii() and turn.isdigit() else turn
+          reason = os.environ.get('DSH_REASON', '')
+          if reason:
+              meta['reason'] = reason
+          event_time = os.environ.get('DSH_TIME', '')
+          if event_time:
+              meta['time'] = event_time
+          if cwd:
+              meta['cwd'] = cwd
+          sub_text = json.dumps(meta, ensure_ascii=False, separators=(',', ':'))
 
           url = os.environ.get('DSH_NOTIFY_URL', 'http://127.0.0.1:8080/send')
           target_package = os.environ.get('DSH_NOTIFY_TARGET_PACKAGE', 'com.example.app')
@@ -168,8 +179,8 @@ hooks:
               'importance': importance,
               'source': source,
           }
-          if sub_text:
-              body['subText'] = sub_text
+          # subText is always sent (at least v/event).
+          body['subText'] = sub_text
           click_url = os.environ.get('DSH_NOTIFY_CLICK_URL', '')
           if click_url:
               body['clickUrl'] = click_url
@@ -219,13 +230,33 @@ service) understands; your own endpoint decides which fields it reads.
 | --- | --- | --- |
 | `title` | Notification title (aliases: `subject`, `header`) | Falls back to `topic`, then to the module's plain-text default title |
 | `content` | Notification body (aliases: `message`, `body`, `text`, `msg`) | Sent as-is; a payload with neither title nor content is ignored |
-| `subText` | Subtitle line (aliases: `sub_text`, `subtitle`, `topic`) | Omitted entirely — the module only renders a subtitle when provided |
+| `subText` | Free-form string (aliases: `sub_text`, `subtitle`, `topic`). The example hook puts a **compact JSON protocol object** (v=1) in it so the subtitle can carry structured metadata instead of a fixed text line — see the `subText` protocol below | Omitted entirely — the module only renders a subtitle when provided (the example always sends it) |
 | `targetPackage` | App package the notification belongs to (aliases incl. `app`, `package`, `pkg`); decides which app's icon/name it shows under | Falls back to the endpoint's configured default package, then to none |
 | `launchPackage` | Package opened when the notification is tapped (alias `launch_package`) | Defaults to `targetPackage` |
 | `channelId` / `channelName` | Notification channel (aliases `channel_id` / `channel_name`); created under the target package with the given id/name/importance when it does not exist yet | Module defaults (`coloros_hook_push` / `Custom Endpoint Push`) |
 | `importance` | Channel importance 0..5 (the module ultimately clamps to 1..4: `NotificationManager.IMPORTANCE_MIN..IMPORTANCE_HIGH`) | 4 |
 | `clickUrl` | When present, tapping opens this URL (`ACTION_VIEW`) — **trade-off: it overrides "tap opens the app"** and jumps to the browser/app that can handle the scheme | Unset — tapping launches `launchPackage ?: targetPackage` |
 | `source` | Free-form sender tag | Not read by the phone module; only shown by the studio UI |
+
+The example script serialises `subText` with
+`json.dumps(meta, ensure_ascii=False, separators=(',', ':'))` — compact JSON,
+no spaces. Protocol fields:
+
+| Field | Source | Rule |
+| --- | --- | --- |
+| `v` | — | Protocol version, always the integer `1` |
+| `event` | `DSH_EVENT` | Always present (the event that fired) |
+| `session` | `DSH_SESSION_ID` | Raw session id; omitted when empty |
+| `turn` | `DSH_TURN` | Integer when purely ASCII-numeric, otherwise the raw string; omitted when empty |
+| `reason` | `DSH_REASON` | Omitted when empty |
+| `time` | `DSH_TIME` | Omitted when empty |
+| `cwd` | `DSH_SESSION_CWD` | Omitted when empty |
+
+Empty-valued fields are **omitted entirely**: a receiver decides whether a
+field was provided by the presence of its key — this protocol never sends
+empty-string values. The object is extensible: future protocol fields bump
+`v` or add keys without breaking receivers that only read the keys they
+know.
 
 The example script sets `clickUrl` only when `DSH_NOTIFY_CLICK_URL` is
 non-empty, so the default tap behavior stays "open the app".
