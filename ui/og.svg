@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Event Hooks Studio — Signal Desk">
+  <rect width="1200" height="630" fill="#F1ECE1"/>
+  <g stroke="#D6CEBC" stroke-width="1">
+    <line x1="0" y1="126" x2="1200" y2="126"/>
+    <line x1="0" y1="504" x2="1200" y2="504"/>
+  </g>
+  <text x="72" y="96" font-family="Georgia, 'Times New Roman', serif" font-size="34" fill="#14120F" letter-spacing="2">EVENT HOOKS / SIGNAL DESK</text>
+  <text x="72" y="188" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="88" fill="#14120F">A printed telemetry sheet</text>
+  <text x="72" y="248" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="88" fill="#14120F">for the push relay.</text>
+  <!-- seismograph trace -->
+  <line x1="72" y1="392" x2="1128" y2="392" stroke="#6E675B" stroke-width="1"/>
+  <path d="M72 392 L260 392 L300 340 L336 440 L372 300 L408 470 L444 350 L480 420 L516 378 L560 392
+           L700 392 L730 356 L756 428 L784 372 L820 392 L1128 392"
+        fill="none" stroke="#D93A1F" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <g stroke="#14120F" stroke-width="3">
+    <line x1="372" y1="404" x2="372" y2="424"/>
+    <line x1="408" y1="404" x2="408" y2="424"/>
+    <line x1="730" y1="404" x2="730" y2="424"/>
+  </g>
+  <text x="72" y="560" font-family="'Courier New', monospace" font-size="24" fill="#6E675B" letter-spacing="3">RELAY TRACE · EVENT LOG · PHONE LINK · HOOKS</text>
+  <text x="1128" y="560" text-anchor="end" font-family="'Courier New', monospace" font-size="24" fill="#D93A1F" letter-spacing="3">dsh-event-hooks</text>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Event hooks",
+    "description": "Runs Python or shell code when DSH events happen, and pushes notifications to your phone through the ColorOS notification hook.",
+    "detail": "docs/DETAIL.md"
+  }
+}

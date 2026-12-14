@@ -1,0 +1,21 @@
+node_modules/
+*.log
+.DS_Store
+
+# QA scratch: screenshots and jury scorecards stay local;
+# archived copies of the text evidence live in docs/qa/
+.shots/
+.jury/
+
+# local agent tooling (auto-generated vectr boilerplate,
+# machine-local MCP/hook configs) — not part of the plugin
+.claude/
+.codex/
+.cursor/
+.vscode/
+.mcp.json
+.vectrignore
+CLAUDE.md
+
+# temporary artifacts
+tmp/

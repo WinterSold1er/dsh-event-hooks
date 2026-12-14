@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "事件钩子",
+    "description": "在 DSH 事件发生时执行 Python 或 shell 代码，并通过 ColorOS 通知 Hook 把提醒推送到手机。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Event Hooks Studio — Signal Desk</title>
+  <meta name="description" content="Live console for the dsh-event-hooks push relay: signal trace, event log, phone link, hook manifest and event dictionary." />
+  <meta name="theme-color" content="#F1ECE1" />
+  <link rel="canonical" href="__STUDIO_ORIGIN__/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Event Hooks Studio — Signal Desk" />
+  <meta property="og:description" content="A printed telemetry sheet for the DSH to phone push relay. Signal trace, event log, phone link, hooks." />
+  <meta property="og:image" content="/ui/og.svg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="/ui/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/ui/fonts/instrument-serif-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/ui/fonts/ibm-plex-mono-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/ui/fonts/ibm-plex-mono-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/ui/styles.css" />
+  <script src="/ui/vendor/gsap.min.js" defer></script>
+  <script type="module" src="/ui/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#log">Skip to event log</a>
+
+  <header class="masthead" role="banner">
+    <div class="masthead-brand">
+      <h1 class="brand-line">
+        <span class="brand-name">Event Hooks</span>
+        <span class="brand-slash" aria-hidden="true">/</span>
+        <span class="brand-desk">Signal Desk</span>
+      </h1>
+      <p class="brand-sub">dsh-event-hooks push relay · ColorOS notification channel</p>
+    </div>
+    <div class="status" role="status" aria-live="polite">
+      <p class="status-clock">
+        <span id="clock" class="clock-time">--:--:--</span>
+        <span id="clock-date" class="clock-date"></span>
+      </p>
+      <dl class="status-grid">
+        <div class="status-cell">
+          <dt>Phone</dt>
+          <dd><span id="phone-state" class="state state-off">OFFLINE</span></dd>
+        </div>
+        <div class="status-cell">
+          <dt>Clients</dt>
+          <dd id="stat-clients">0</dd>
+        </div>
+        <div class="status-cell">
+          <dt>Pushes</dt>
+          <dd id="stat-seq">0</dd>
+        </div>
+        <div class="status-cell">
+          <dt>Delivered</dt>
+          <dd id="stat-delivered">0</dd>
+        </div>
+        <div class="status-cell">
+          <dt>Uptime</dt>
+          <dd id="stat-uptime">00:00:00</dd>
+        </div>
+        <div class="status-cell">
+          <dt>Feed</dt>
+          <dd><span id="feed-state" class="state state-wait">CONNECTING</span></dd>
+        </div>
+      </dl>
+    </div>
+  </header>
+
+  <main>
+    <section class="relay" aria-labelledby="relay-title">
+      <p class="rail" aria-hidden="true">
+        <span>SEC. 01 / RELAY</span>
+        <span class="rail-vertical">SIGNAL DESK · PAPER LOG</span>
+      </p>
+
+      <div class="trace-panel panel">
+        <div class="panel-head">
+          <h2 id="relay-title">Relay trace</h2>
+          <p class="panel-note">One strike per push. The needle breathes while the desk is idle.</p>
+        </div>
+        <div class="trace-frame">
+          <canvas id="trace" aria-label="Seismograph-style trace of push events. Each mark is one notification." role="img"></canvas>
+          <div class="trace-axis" aria-hidden="true">
+            <span>T−30s</span><span>T−15s</span><span>NOW</span>
+          </div>
+        </div>
+        <p class="trace-legend">
+          <span class="legend-key legend-vermilion" aria-hidden="true"></span> needle strike
+          <span class="legend-key legend-ink" aria-hidden="true"></span> recorded tick
+        </p>
+      </div>
+
+      <aside class="phone-panel panel" aria-labelledby="phone-title">
+        <div class="panel-head">
+          <h2 id="phone-title">Phone link</h2>
+        </div>
+        <dl class="phone-facts">
+          <div>
+            <dt>Endpoint</dt>
+            <dd><code id="endpoint">ws://…</code></dd>
+          </div>
+          <div>
+            <dt>Connection</dt>
+            <dd id="connection">0 phones connected</dd>
+          </div>
+          <div>
+            <dt>Last delivery</dt>
+            <dd id="last-delivery">No pushes recorded yet</dd>
+          </div>
+        </dl>
+        <form id="test-form" class="test-form" novalidate>
+          <label for="test-title">Title</label>
+          <input id="test-title" name="title" type="text" maxlength="120" required
+                 placeholder="Test push" autocomplete="off" />
+          <label for="test-content">Body</label>
+          <input id="test-content" name="content" type="text" maxlength="2000" required
+                 placeholder="What the phone should show" autocomplete="off" />
+          <button type="submit" id="test-send" class="btn">Send test push</button>
+          <p id="test-result" class="test-result" role="status" aria-live="polite"></p>
+        </form>
+      </aside>
+    </section>
+
+    <section id="log" class="log" aria-labelledby="log-title" tabindex="-1">
+      <div class="log-head">
+        <h2 id="log-title">Event log</h2>
+        <p class="panel-note">Newest first, last 50 pushes. Rows arrive over the live feed.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="log-table">
+          <caption class="visually-hidden">Recent pushes, newest first</caption>
+          <thead>
+            <tr>
+              <th scope="col">Type</th>
+              <th scope="col">Signal</th>
+              <th scope="col" class="num-col">Received</th>
+              <th scope="col" class="num-col">Delivered</th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr class="log-empty" id="log-empty">
+              <td colspan="4">
+                No pushes recorded in this session yet. The relay starts logging the
+                moment an event fires or a test push is sent.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="manifests" aria-labelledby="manifests-title">
+      <h2 id="manifests-title" class="visually-hidden">Configuration</h2>
+
+      <div class="hooks-panel panel" aria-labelledby="hooks-title">
+        <div class="panel-head">
+          <h2 id="hooks-title">Hook manifest</h2>
+        </div>
+        <ul id="hooks-list" class="hooks-list"></ul>
+        <div id="hooks-empty" class="hooks-empty">
+          <p>No hooks configured. Add one in <code>cordis.patch.yml</code>:</p>
+          <pre id="patch-example"><code>hooks:
+  - name: log-turns
+    events: [turn-complete]
+    runtime: shell
+    timeoutMs: 10000
+    script: |
+      cat &gt;&gt; /tmp/dsh-turns.log</code></pre>
+          <button type="button" id="copy-patch" class="btn btn-ghost">Copy example</button>
+        </div>
+        <dl class="interpreters">
+          <div>
+            <dt>Python interpreter</dt>
+            <dd><code id="interp-python">python3</code></dd>
+          </div>
+          <div>
+            <dt>Shell interpreter</dt>
+            <dd><code id="interp-shell">/bin/bash</code></dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="dict-panel panel" aria-labelledby="dict-title">
+        <div class="panel-head">
+          <h2 id="dict-title">Event dictionary</h2>
+          <p class="panel-note">Marked events are pushed to the phone by default.</p>
+        </div>
+        <dl id="event-dict" class="dict-list"></dl>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot" role="contentinfo">
+    <p class="foot-id"><span id="foot-version">EVENT HOOKS</span> · signal desk</p>
+    <nav class="foot-links" aria-label="Documentation">
+      <a class="link-ink" href="https://github.com/WinterSold1er/dsh-event-hooks">repository</a>
+      <span class="foot-docs">docs: <code>docs/DETAIL.md</code></span>
+    </nav>
+    <p class="foot-api">API: <code>GET /api/state</code> · <code>GET /api/events</code> (SSE) · <code>POST /api/test</code></p>
+  </footer>
+</body>
+</html>

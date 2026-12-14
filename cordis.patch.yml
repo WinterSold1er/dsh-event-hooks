@@ -1,0 +1,42 @@
+# Event hooks: run Python or shell when a DSH event happens, and push to the
+# phone through the ColorOS notification hook WebSocket channel.
+#
+# The plugin ships working defaults (push server on 0.0.0.0:18765, pushes for
+# turn-complete / needs-input / needs-approval). Override any field below.
+- insert:
+    - id: event-hooks
+      name: dsh-event-hooks
+      config:
+        enabled: true
+        interpreters:
+          python: /usr/bin/python3
+          shell: /bin/bash
+        push:
+          enabled: true
+          host: 0.0.0.0
+          port: 18765
+          path: /ws
+          token: ''
+        notify:
+          enabled: true
+          events:
+            - turn-complete
+            - needs-input
+            - needs-approval
+        hooks: []
+        # To add a custom hook, REPLACE the `hooks: []` line above with the
+        # full block below (strip the leading '# ' from every line). Do not
+        # uncomment only the list items — `hooks: []` would still be present
+        # and the YAML would be invalid.
+        # hooks:
+        #   - name: log-turns
+        #     events: [turn-complete, turn-error]
+        #     runtime: python
+        #     timeoutMs: 10000
+        #     env:
+        #       DSH_LOG_FILE: /tmp/dsh-turns.log
+        #     script: |
+        #       import json, os, sys
+        #       payload = json.load(sys.stdin)
+        #       with open(os.environ["DSH_LOG_FILE"], "a", encoding="utf-8") as fh:
+        #         fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
