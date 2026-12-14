@@ -18,7 +18,7 @@ the phone through the ColorOS notification hook (`coloros-notification-hook`).
 - `ui/` — Event Hooks Studio: static console (HTML/CSS/ESM, GSAP, local fonts).
 - `scripts/serve-ui.mjs` — standalone Studio preview server (port 18766).
 - `test/` — `node --test` suite: `config.test.mjs`, `executor.test.mjs`,
-  `push-server.test.mjs`, `studio.test.mjs`, `text.test.mjs`.
+  `host.test.mjs`, `push-server.test.mjs`, `studio.test.mjs`, `text.test.mjs`.
 
 ## Install
 
@@ -59,9 +59,11 @@ The console's QA record is archived in [`docs/qa/`](docs/qa/):
 - `docs/qa/scorecard-previous.md` — previous round's scorecard for
   comparison (critic 8.15; that card's own jury estimate ~9.25).
 
-Independent blind review: 8.0/10 with all four criteria ≥8.0. A jury
-calibration pass estimated roughly 9.1/10 — an estimate only, not a
-guaranteed score (see `docs/qa/scorecard.md`).
+Independent blind reviews: 8.0/10 with all four criteria at or above 8.0
+for the current revision (`docs/qa/scorecard.md`). An earlier revision was
+scored 8.15/10, with a jury-calibration estimate of about 9.25/10
+(`docs/qa/scorecard-previous.md`) — an estimate only, not a guaranteed
+score.
 
 See `docs/DETAIL.md` for configuration and hook examples, and `DESIGN.md`
 for the console's design record.
