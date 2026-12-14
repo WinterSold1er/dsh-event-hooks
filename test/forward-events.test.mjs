@@ -8,57 +8,71 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Live delivery tests for the shipped forward-events hook.
+ * Live delivery tests for the DOCUMENTED example hook.
  *
- * The script is extracted from cordis.patch.yml with the same line-walk
- * rules the patch compatibility test uses (hooks item at 10-space indent,
- * entry keys at 12, block-scalar content deeper than that), then really
- * executed with the configured python interpreter against a local HTTP
- * sink. Every assertion checks bytes the sink actually received (or the
- * child's real exit code / stderr) — nothing is mocked.
+ * The repository ships no active hook, so the real artifact to verify is
+ * the example script inside docs/DETAIL.md (the fenced yaml `hooks:`
+ * block, `forward-event` entry). This test extracts that script from the
+ * documentation, really executes it with /usr/bin/python3 against a local
+ * HTTP sink, and checks the bytes the sink actually received plus the
+ * child's real exit code / stderr — nothing is mocked, no assertion is
+ * vacuous. The example's failure semantics (exit 0, one stderr line) are
+ * verified against an unreachable sink too.
  */
 
-const PATCH_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'cordis.patch.yml')
+const DETAIL_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'DETAIL.md')
 const PYTHON = '/usr/bin/python3'
 
 // ---------------------------------------------------------------------------
-// Hook extraction — same shape rules as test/patch.test.mjs, kept local so
-// the two files stay independent.
+// Documentation example extraction — parses the fenced yaml block and pulls
+// one hook entry out of it (flow lists, scalars, and one `script: |` block).
 // ---------------------------------------------------------------------------
 
-function extractFirstHook(patch) {
-  const lines = patch.split('\n')
-  const hooksIndex = lines.findIndex(line => /^ {8}hooks:\s*$/.test(line))
-  assert.notEqual(hooksIndex, -1, 'patch must declare a hooks: list at config level')
-
-  let start = -1
-  for (let i = hooksIndex + 1; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.trim() === '' || /^\s*#/.test(line)) continue
-    if (!/^ {10}\S/.test(line)) break // left the hooks list
-    if (/^ {10}- name:\s*/.test(line)) { start = i; break }
+function extractYamlBlocks(markdown) {
+  const blocks = []
+  const lines = markdown.split('\n')
+  let open = null
+  for (const line of lines) {
+    const fence = line.match(/^```(\w*)\s*$/)
+    if (fence && open === null) { open = { lang: fence[1], lines: [] }; continue }
+    if (fence && open !== null) { blocks.push(open); open = null; continue }
+    if (open !== null) open.lines.push(line)
   }
-  assert.notEqual(start, -1, 'patch must ship at least one hook entry')
+  return blocks
+}
 
-  const keyLine = lines[start].replace(/^ {10}- /, '')
+function extractHook(block, name) {
+  const lines = block.lines
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (/^ {2}- name:\s*\S/.test(lines[i])) {
+      const entryName = lines[i].match(/^ {2}- name:\s*(\S+)/)[1]
+      if (entryName === name) { start = i; break }
+    }
+  }
+  assert.notEqual(start, -1, `the docs example must contain a '${name}' hook entry`)
+
+  const keyLine = lines[start].replace(/^ {2}- /, '')
   const keyMatch = keyLine.match(/^(\w+):\s*(.*)$/)
   assert.ok(keyMatch, `first key of the hook entry must parse: ${keyLine}`)
   const hook = {}
   let currentKey = keyMatch[1]
   hook[currentKey] = keyMatch[2] === '' ? '' : keyMatch[2]
 
-  const contentIndent = /^ {10}- /.test(lines[start]) ? 12 : 0
   let i = start + 1
   while (i < lines.length) {
     const line = lines[i]
     if (line.trim() === '' || /^\s*#/.test(line)) { i++; continue }
     const indent = line.length - line.trimStart().length
-    if (indent < contentIndent) break // next entry or end of hooks list
-    const match = line.match(/^ {12}(\w+):\s*(.*)$/)
+    if (indent < 4) break // next entry or end of the hooks list
+    const match = line.match(/^ {4}(\w+):\s*(.*)$/)
     if (match) {
       currentKey = match[1]
       hook[currentKey] = match[2] === '' ? '' : match[2]
       if (match[2].trim() === '|') {
+        // Block scalar: collect every following line indented deeper than
+        // the key, blank lines included, then dedent by the first
+        // non-blank line's indent.
         const body = []
         let j = i + 1
         let base = null
@@ -66,7 +80,7 @@ function extractFirstHook(patch) {
           const cur = lines[j]
           if (cur.trim() === '') { body.push(''); j++; continue }
           const curIndent = cur.length - cur.trimStart().length
-          if (curIndent <= 12) break
+          if (curIndent <= 4) break
           if (base === null) base = curIndent
           body.push(cur.slice(Math.min(curIndent, base)))
           j++
@@ -80,23 +94,39 @@ function extractFirstHook(patch) {
     i++
   }
 
-  for (const [key, value] of Object.entries(hook)) {
-    if (typeof value === 'string' && /^\[.*\]$/.test(value.trim())) {
-      hook[key] = value.trim().slice(1, -1).split(',').map(item => item.trim().replace(/^['"]|['"]$/g, '')).filter(item => item !== '')
-    }
+  if (typeof hook.events === 'string' && /^\[.*\]$/.test(hook.events.trim())) {
+    hook.events = hook.events.trim().slice(1, -1).split(',').map(item => item.trim().replace(/^['"]|['"]$/g, '')).filter(item => item !== '')
   }
   if (hook.timeoutMs !== undefined) hook.timeoutMs = Number(hook.timeoutMs)
   return hook
 }
 
+async function loadDocExampleHook() {
+  const markdown = await readFile(DETAIL_PATH, 'utf8')
+  const yamlBlocks = extractYamlBlocks(markdown).filter(block => block.lang === 'yaml')
+  assert.ok(yamlBlocks.length > 0, 'DETAIL.md must contain at least one yaml example block')
+  for (const block of yamlBlocks) {
+    if (block.lines.some(line => /^ {2}- name:\s*forward-event\s*$/.test(line))) {
+      const hook = extractHook(block, 'forward-event')
+      assert.equal(hook.runtime, 'python')
+      assert.equal(hook.timeoutMs, 8000)
+      assert.deepEqual(hook.events, ['turn-complete', 'needs-input', 'needs-approval'])
+      return hook
+    }
+  }
+  assert.fail('DETAIL.md must document the forward-event python example')
+}
+
 // ---------------------------------------------------------------------------
 // Running the script exactly like lib/executor.js does: `python -c script`,
-// DSH_* event vars in the environment, JSON payload on stdin.
+// DSH_* event vars in the environment, JSON payload on stdin. The base
+// environment is minimal and deterministic: only what a test sets is
+// visible to the script.
 // ---------------------------------------------------------------------------
 
 const BASE_EVENT_ENV = {
   DSH_EVENT: 'turn-complete',
-  DSH_SESSION_ID: 'test-session',
+  DSH_SESSION_ID: 'session-03d544f7abc',
   DSH_SESSION_CWD: '/home/csy/work',
   DSH_TURN: '3',
   DSH_REASON: '',
@@ -105,12 +135,7 @@ const BASE_EVENT_ENV = {
 }
 
 function runScript(script, overrides = {}) {
-  const env = { ...process.env, ...BASE_EVENT_ENV }
-  // Inherited DSH_NOTIFY_* from the host environment must never leak into
-  // a test; overrides below are the only source of truth.
-  for (const key of Object.keys(env)) {
-    if (key.startsWith('DSH_NOTIFY_')) delete env[key]
-  }
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', ...BASE_EVENT_ENV }
   Object.assign(env, overrides)
 
   return new Promise((resolve, reject) => {
@@ -175,20 +200,16 @@ async function deadPort() {
 
 // ---------------------------------------------------------------------------
 
-test('forward-events: default delivery carries title/content/targetPackage/source', async t => {
+test('docs example: the full field set really arrives at the sink', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
-  const patch = await readFile(PATCH_PATH, 'utf8')
-  const hook = extractFirstHook(patch)
-  assert.equal(hook.name, 'forward-events')
-  assert.equal(hook.runtime, 'python')
-  assert.equal(hook.timeoutMs, 8000)
+  const hook = await loadDocExampleHook()
 
   const sink = await startSink()
   try {
     const result = await runScript(hook.script, {
-      // The default URL points at the user's real service; tests must never
-      // touch it, so the endpoint is redirected to the local sink while the
-      // target package / source stay at their shipped defaults.
+      // The documented default URL points elsewhere; tests must never touch
+      // a real endpoint, so the endpoint is redirected to the local sink
+      // while every documented default stays at its placeholder value.
       DSH_NOTIFY_URL: `http://127.0.0.1:${sink.port}/send`,
       DSH_EVENT: 'turn-complete',
       DSH_SUMMARY: '已完成重构',
@@ -204,25 +225,37 @@ test('forward-events: default delivery carries title/content/targetPackage/sourc
     assert.equal(hit.contentType, 'application/json')
 
     const body = JSON.parse(hit.body)
-    assert.equal(body.title, 'DSH · 回合完成')
+    // The documented example values, exactly as the docs describe them.
+    assert.equal(body.title, 'DSH · turn complete')
     assert.equal(body.content, '已完成重构')
-    assert.equal(body.targetPackage, 'com.wintersold1er.dshportal')
+    assert.equal(body.subText, 'session 03d544f7 · turn 3')
+    assert.equal(body.targetPackage, 'com.example.app')
+    assert.equal(body.launchPackage, 'com.example.app', 'launchPackage defaults to targetPackage')
+    assert.equal(body.channelId, 'dsh_events')
+    assert.equal(body.channelName, 'DSH events')
+    assert.equal(body.importance, 3, 'turn-complete default importance is 3')
     assert.equal(body.source, 'dsh-event-hooks')
+    // clickUrl must be ABSENT unless DSH_NOTIFY_CLICK_URL is set.
+    assert.equal('clickUrl' in body, false, 'clickUrl must not appear by default')
+    assert.deepEqual(
+      Object.keys(body).sort(),
+      ['channelId', 'channelName', 'content', 'importance', 'launchPackage', 'source', 'subText', 'targetPackage', 'title'].sort(),
+      'the field set must match the documented contract exactly',
+    )
   } finally {
     await stopSink(sink)
   }
 })
 
-test('forward-events: title mapping and content fallback stay intact', async t => {
+test('docs example: needs-input importance, title mapping and the no-subText case', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
-  const patch = await readFile(PATCH_PATH, 'utf8')
-  const hook = extractFirstHook(patch)
+  const hook = await loadDocExampleHook()
 
   const sink = await startSink()
   try {
     const url = `http://127.0.0.1:${sink.port}/send`
 
-    // needs-input keeps the question text as content.
+    // needs-input keeps the question text as content and raises importance.
     let result = await runScript(hook.script, {
       DSH_NOTIFY_URL: url,
       DSH_EVENT: 'needs-input',
@@ -230,64 +263,84 @@ test('forward-events: title mapping and content fallback stay intact', async t =
     })
     assert.equal(result.code, 0)
     let body = JSON.parse(sink.received.at(-1).body)
-    assert.equal(body.title, 'DSH · 需要输入')
+    assert.equal(body.title, 'DSH · needs input')
     assert.equal(body.content, '选择哪个方案？')
+    assert.equal(body.importance, 4, 'needs-input default importance is 4')
 
-    // needs-approval falls back to cwd + turn when the summary is empty.
-    result = await runScript(hook.script, {
-      DSH_NOTIFY_URL: url,
-      DSH_EVENT: 'needs-approval',
-      DSH_SUMMARY: '',
-    })
-    assert.equal(result.code, 0)
-    body = JSON.parse(sink.received.at(-1).body)
-    assert.equal(body.title, 'DSH · 需要审批')
-    assert.equal(body.content, '/home/csy/work · 第 3 轮')
-
-    // An event outside the short-name map passes its raw name through.
+    // An event outside the short-name map passes its raw name through, and
+    // with neither session id nor turn the subText field is omitted.
     result = await runScript(hook.script, {
       DSH_NOTIFY_URL: url,
       DSH_EVENT: 'turn-error',
       DSH_SUMMARY: '',
+      DSH_SESSION_ID: '',
+      DSH_TURN: '',
+      DSH_SESSION_CWD: '',
     })
     assert.equal(result.code, 0)
     body = JSON.parse(sink.received.at(-1).body)
     assert.equal(body.title, 'DSH · turn-error')
+    assert.equal('subText' in body, false, 'subText must be omitted when there is no session and no turn')
+    assert.equal(body.content, 'turn-error', 'content falls back to the event name')
   } finally {
     await stopSink(sink)
   }
 })
 
-test('forward-events: DSH_NOTIFY_URL / DSH_NOTIFY_TARGET_PACKAGE / DSH_NOTIFY_SOURCE override the defaults', async t => {
+test('docs example: environment overrides and DSH_NOTIFY_CLICK_URL', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
-  const patch = await readFile(PATCH_PATH, 'utf8')
-  const hook = extractFirstHook(patch)
+  const hook = await loadDocExampleHook()
 
   const sink = await startSink()
   try {
     const result = await runScript(hook.script, {
       DSH_NOTIFY_URL: `http://127.0.0.1:${sink.port}/relay`,
-      DSH_NOTIFY_TARGET_PACKAGE: 'com.example.pushclient',
+      DSH_NOTIFY_TARGET_PACKAGE: 'com.example.other',
+      DSH_NOTIFY_LAUNCH_PACKAGE: 'com.example.launch',
+      DSH_NOTIFY_CHANNEL_ID: 'ch1',
+      DSH_NOTIFY_CHANNEL_NAME: 'Ch One',
+      DSH_NOTIFY_IMPORTANCE: '1',
       DSH_NOTIFY_SOURCE: 'ci-run',
+      DSH_NOTIFY_CLICK_URL: 'https://example.com/q',
     })
     assert.equal(result.code, 0, `hook must exit 0, stderr: ${result.stderr}`)
     assert.equal(sink.received.length, 1)
     assert.equal(sink.received[0].url, '/relay', 'the overridden URL must be used')
 
     const body = JSON.parse(sink.received[0].body)
-    assert.equal(body.targetPackage, 'com.example.pushclient')
+    assert.equal(body.targetPackage, 'com.example.other')
+    assert.equal(body.launchPackage, 'com.example.launch')
+    assert.equal(body.channelId, 'ch1')
+    assert.equal(body.channelName, 'Ch One')
+    assert.equal(body.importance, 1)
     assert.equal(body.source, 'ci-run')
-    // title/content semantics survive the override.
-    assert.equal(body.title, 'DSH · 回合完成')
+    assert.equal(body.clickUrl, 'https://example.com/q', 'clickUrl appears exactly when set')
+
+    // An invalid importance falls back to the event default, not to a
+    // nonsense value.
+    const result2 = await runScript(hook.script, {
+      DSH_NOTIFY_URL: `http://127.0.0.1:${sink.port}/send`,
+      DSH_NOTIFY_IMPORTANCE: 'abc',
+    })
+    assert.equal(result2.code, 0)
+    const body2 = JSON.parse(sink.received.at(-1).body)
+    assert.equal(body2.importance, 3, 'invalid importance must fall back to the turn-complete default')
+
+    const result3 = await runScript(hook.script, {
+      DSH_NOTIFY_URL: `http://127.0.0.1:${sink.port}/send`,
+      DSH_NOTIFY_IMPORTANCE: '9',
+    })
+    assert.equal(result3.code, 0)
+    const body3 = JSON.parse(sink.received.at(-1).body)
+    assert.equal(body3.importance, 3, 'out-of-range importance must fall back to the default')
   } finally {
     await stopSink(sink)
   }
 })
 
-test('forward-events: unreachable sink still exits 0 with one stderr reason', async t => {
+test('docs example: unreachable sink still exits 0 with one stderr reason', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
-  const patch = await readFile(PATCH_PATH, 'utf8')
-  const hook = extractFirstHook(patch)
+  const hook = await loadDocExampleHook()
 
   const port = await deadPort()
   const result = await runScript(hook.script, {
@@ -298,23 +351,30 @@ test('forward-events: unreachable sink still exits 0 with one stderr reason', as
   assert.equal(result.stdout, '')
   const lines = result.stderr.split('\n').filter(line => line !== '')
   assert.equal(lines.length, 1, `exactly one short stderr line expected, got: ${JSON.stringify(result.stderr)}`)
-  assert.match(lines[0], /^forward-events: /, 'the stderr line must identify the hook')
+  assert.match(lines[0], /^forward-event: /, 'the stderr line must identify the hook')
   assert.ok(result.durationMs < 8000, `must fail fast within the hook timeout (took ${result.durationMs}ms)`)
 })
 
-test('forward-events: the stderr reason never carries URL credentials', async t => {
+test('docs example: the stderr reason never carries URL credentials', async t => {
   if (!existsSync(PYTHON)) { t.skip(`${PYTHON} not available`); return }
-  const patch = await readFile(PATCH_PATH, 'utf8')
-  const hook = extractFirstHook(patch)
+  const hook = await loadDocExampleHook()
 
   const port = await deadPort()
   const result = await runScript(hook.script, {
     // Userinfo and a query token in the URL must never reach the log line.
-    DSH_NOTIFY_URL: `http://user:secretpass@127.0.0.1:${port}/send?token=abc123`,
+    // The space in the path is deliberate: urllib then raises InvalidURL
+    // whose message ECHOES the URL fragment (path + query), so the
+    // script's redaction really has something to strip. Without it a
+    // userinfo URL fails at name resolution ("Name or service not
+    // known") and the exception text never carries credentials or query
+    // at all — the redaction check below would pass no matter what the
+    // script does.
+    DSH_NOTIFY_URL: `http://user:secretpass@127.0.0.1:${port}/pa th?token=abc123`,
   })
 
-  assert.equal(result.code, 0)
+  assert.equal(result.code, 0, `a failing hook must never affect DSH: exit stays 0, stderr: ${result.stderr}`)
   assert.ok(!result.stderr.includes('secretpass'), `stderr leaked URL userinfo: ${result.stderr}`)
   assert.ok(!result.stderr.includes('abc123'), `stderr leaked a query token: ${result.stderr}`)
-  assert.match(result.stderr, /^forward-events: /m)
+  const forwardLines = result.stderr.split('\n').filter(line => line.startsWith('forward-event:'))
+  assert.equal(forwardLines.length, 1, `exactly one stderr line must start with 'forward-event:', got: ${JSON.stringify(result.stderr)}`)
 })

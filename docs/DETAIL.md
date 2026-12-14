@@ -44,9 +44,11 @@ The DSH Settings UI only renders forms for native Schemastery Config schemas.
 This plugin's Config is a Standard Schema instead, so `cordis_inspect` →
 `Config.listConfigs` reports it as `unsupported` and **no Settings form is
 generated for it**. Edit the configuration directly in the bundle patch file
-`cordis.patch.yml` (it ships annotated working defaults), then apply the
-change: re-enable the plugin row in the Plugins panel (which recomposes the
-profile) or restart DSH. This is a deliberate trade-off:
+`cordis.patch.yml` (it ships the row with an empty `hooks:` list), then apply
+the change: re-enable the plugin row in the Plugins panel (which recomposes
+the profile) or restart DSH. Machine-specific hooks belong in your local
+profile layer (`~/.dsh/profiles/<profile>/cordis.patch.yml`), not in this
+repository. This is a deliberate trade-off:
 the plugin wants zero runtime dependencies and therefore does not use
 schemastery; configuration is validated with Standard Schema instead. Runtime
 validation, defaults, and behavior are unaffected — only the Settings form
@@ -82,27 +84,116 @@ Every hook declares its own `events` list (per-hook default:
 Whatever a hook talks to — an endpoint, a service, a delivery setup — is
 code and infrastructure you configure yourself; the plugin only runs the
 script when an event fires and neither ships nor knows about the endpoint.
-The examples below are user-side examples:
+The repository ships **no active hook** (`hooks:` is an empty list); the
+examples below are user-side examples with placeholder values
+(`http://127.0.0.1:8080/send`, `com.example.app`) — replace them with your
+own. Machine-specific setups belong in your local profile layer
+(`~/.dsh/profiles/<profile>/cordis.patch.yml`), not in this repository.
 
 ```yaml
 hooks:
   # User-side example: forward the event to your own local endpoint — a
   # service you run yourself. The plugin does not provide or start it.
-  # The body carries targetPackage so the phone-side notification lands
-  # under that app's identity (icon/name); tapping it opens that app.
-  # Endpoint / target app / source tag are environment-configurable with
-  # local-machine defaults:
-  #   DSH_NOTIFY_URL            (default http://127.0.0.1:18765/send)
-  #   DSH_NOTIFY_TARGET_PACKAGE (default com.wintersold1er.dshportal)
-  #   DSH_NOTIFY_SOURCE         (default dsh-event-hooks)
+  # Placeholders only: replace the endpoint URL and the package below.
+  # Every value is environment-configurable:
+  #   DSH_NOTIFY_URL             POST endpoint         (default http://127.0.0.1:8080/send)
+  #   DSH_NOTIFY_TARGET_PACKAGE  target package        (default com.example.app)
+  #   DSH_NOTIFY_LAUNCH_PACKAGE  tap-opens package     (default: follows targetPackage)
+  #   DSH_NOTIFY_CHANNEL_ID      channel id            (default dsh_events)
+  #   DSH_NOTIFY_CHANNEL_NAME    channel name          (default DSH events)
+  #   DSH_NOTIFY_IMPORTANCE      0..5                  (default: event-dependent)
+  #   DSH_NOTIFY_CLICK_URL       tap-opens-URL override (default: unset — see trade-off below)
+  #   DSH_NOTIFY_SOURCE          payload source tag    (default dsh-event-hooks)
   - name: forward-event
-    events: [turn-complete, needs-input]
-    runtime: shell
-    timeoutMs: 5000
+    events: [turn-complete, needs-input, needs-approval]
+    runtime: python
+    timeoutMs: 8000
     script: |
-      curl -sS -m 5 -X POST "${DSH_NOTIFY_URL:-http://127.0.0.1:18765/send}" \
-        -H 'Content-Type: application/json' \
-        -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\",\"targetPackage\":\"${DSH_NOTIFY_TARGET_PACKAGE:-com.wintersold1er.dshportal}\",\"source\":\"dsh-event-hooks\"}"
+      import json, os, re, sys
+      import urllib.request
+
+      try:
+          event = os.environ.get('DSH_EVENT', '')
+          summary = os.environ.get('DSH_SUMMARY', '')
+          cwd = os.environ.get('DSH_SESSION_CWD', '')
+          turn = os.environ.get('DSH_TURN', '')
+          session_id = os.environ.get('DSH_SESSION_ID', '')
+
+          short_names = {
+              'turn-complete': 'turn complete',
+              'needs-input': 'needs input',
+              'needs-approval': 'needs approval',
+          }
+          title = 'DSH · ' + short_names.get(event, event or 'event')
+
+          content = summary
+          if not content:
+              content = cwd
+              if turn:
+                  content = f'{content} · turn {turn}' if content else f'turn {turn}'
+              if not content:
+                  content = event or 'DSH event'
+
+          if session_id.startswith('session-'):
+              session_id = session_id[len('session-'):]
+          sub_parts = []
+          if session_id:
+              sub_parts.append(f'session {session_id[:8]}')
+          if turn:
+              sub_parts.append(f'turn {turn}')
+          sub_text = ' · '.join(sub_parts)
+
+          url = os.environ.get('DSH_NOTIFY_URL', 'http://127.0.0.1:8080/send')
+          target_package = os.environ.get('DSH_NOTIFY_TARGET_PACKAGE', 'com.example.app')
+          launch_package = os.environ.get('DSH_NOTIFY_LAUNCH_PACKAGE') or target_package
+          channel_id = os.environ.get('DSH_NOTIFY_CHANNEL_ID', 'dsh_events')
+          channel_name = os.environ.get('DSH_NOTIFY_CHANNEL_NAME', 'DSH events')
+          source = os.environ.get('DSH_NOTIFY_SOURCE', 'dsh-event-hooks')
+
+          default_importance = 3 if event == 'turn-complete' else 4
+          try:
+              importance = int(os.environ.get('DSH_NOTIFY_IMPORTANCE', ''))
+              if not 0 <= importance <= 5:
+                  importance = default_importance
+          except ValueError:
+              importance = default_importance
+
+          body = {
+              'title': title,
+              'content': content,
+              'targetPackage': target_package,
+              'launchPackage': launch_package,
+              'channelId': channel_id,
+              'channelName': channel_name,
+              'importance': importance,
+              'source': source,
+          }
+          if sub_text:
+              body['subText'] = sub_text
+          click_url = os.environ.get('DSH_NOTIFY_CLICK_URL', '')
+          if click_url:
+              body['clickUrl'] = click_url
+
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(body).encode('utf-8'),
+              headers={'Content-Type': 'application/json'},
+              method='POST',
+          )
+          with urllib.request.urlopen(request, timeout=3) as response:
+              # Capped read: the response body is the endpoint's small JSON;
+              # the cap keeps a configurable endpoint from pumping unbounded
+              # data into hook memory.
+              response.read(1024)
+      except Exception as error:
+          # A failing hook must never affect DSH: keep exit 0, but leave one
+          # short reason on stderr (the plugin panel's recent-runs list shows
+          # it) with any URL credentials scrubbed out of the line.
+          reason = f'{type(error).__name__}: {error}'
+          reason = re.sub(r'//[^/@\s]+@', '//', reason)
+          reason = re.sub(r'\?\S*', '', reason)
+          sys.stderr.write('forward-event: ' + reason[:160] + '\n')
+      sys.exit(0)
 
   # Generic example: pure local work, no network involved.
   - name: log-turns
@@ -117,6 +208,27 @@ hooks:
       with open(os.environ["DSH_LOG_FILE"], "a", encoding="utf-8") as fh:
           fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
 ```
+
+### Payload field contract
+
+The forwarding example above POSTs this JSON body. The field names below are
+what a typical phone-side push endpoint (e.g. a notification-dispatch
+service) understands; your own endpoint decides which fields it reads.
+
+| Field | Meaning | Behavior when omitted |
+| --- | --- | --- |
+| `title` | Notification title (aliases: `subject`, `header`) | Falls back to `topic`, then to the module's plain-text default title |
+| `content` | Notification body (aliases: `message`, `body`, `text`, `msg`) | Sent as-is; a payload with neither title nor content is ignored |
+| `subText` | Subtitle line (aliases: `sub_text`, `subtitle`, `topic`) | Omitted entirely — the module only renders a subtitle when provided |
+| `targetPackage` | App package the notification belongs to (aliases incl. `app`, `package`, `pkg`); decides which app's icon/name it shows under | Falls back to the endpoint's configured default package, then to none |
+| `launchPackage` | Package opened when the notification is tapped (alias `launch_package`) | Defaults to `targetPackage` |
+| `channelId` / `channelName` | Notification channel (aliases `channel_id` / `channel_name`); created under the target package with the given id/name/importance when it does not exist yet | Module defaults (`coloros_hook_push` / `Custom Endpoint Push`) |
+| `importance` | Channel importance 0..5 (the module ultimately clamps to 1..4: `NotificationManager.IMPORTANCE_MIN..IMPORTANCE_HIGH`) | 4 |
+| `clickUrl` | When present, tapping opens this URL (`ACTION_VIEW`) — **trade-off: it overrides "tap opens the app"** and jumps to the browser/app that can handle the scheme | Unset — tapping launches `launchPackage ?: targetPackage` |
+| `source` | Free-form sender tag | Not read by the phone module; only shown by the studio UI |
+
+The example script sets `clickUrl` only when `DSH_NOTIFY_CLICK_URL` is
+non-empty, so the default tap behavior stays "open the app".
 
 ## Custom hooks
 

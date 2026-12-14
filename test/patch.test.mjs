@@ -9,146 +9,137 @@ import { normalizeConfig } from '../lib/config.js'
  * cordis.patch.yml compatibility test.
  *
  * The test suite stays dependency-free (no YAML package), so instead of a
- * general parser it extracts the shipped `forward-events` hook with a
- * targeted line walk over the known patch shape, then runs the extracted
- * structure through the real `normalizeConfig` — the same function the
- * loader calls at startup. If the patch ever drifts away from the shape
- * the loader accepts, this test fails loudly. (A full YAML parse of the
- * file is verified separately with a real YAML parser at release time.)
+ * general parser the targeted walk below extracts EVERY config key of the
+ * inserted row — scalars with their real YAML types, the `interpreters`
+ * sub-map, and the `hooks` flow list parsed into a real array — and feeds
+ * the extracted object through the real `normalizeConfig`, the same
+ * function the loader calls at startup. Unknown keys are kept too, so a
+ * value the real validator rejects (e.g. a non-numeric `timeoutMs`) turns
+ * this test red: the assertions are driven by the repository file itself,
+ * not by a hardcoded copy of it. The repository must ship an EMPTY
+ * `hooks:` list: no hook that makes network requests (or carries
+ * machine-specific values) belongs in this repo; those live in the user's
+ * local profile layer.
  */
 
 const PATCH_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'cordis.patch.yml')
 
 /**
- * Extract the first hook entry under `hooks:` from the patch.
- * Handles: flow lists (`[a, b]`), scalars, and one `script: |` block.
+ * Parse one YAML scalar the way the patch file writes it: booleans,
+ * integers and floats become real JS values; double/single-quoted strings
+ * lose their quotes; anything else stays a bare string.
+ * @param {string} raw
+ * @returns {string | number | boolean | null}
+ */
+function parseScalar(raw) {
+  const value = raw.trim()
+  if (value === 'true') return true
+  if (value === 'false') return false
+  if (value === 'null' || value === '~') return null
+  if (/^[+-]?\d+$/.test(value)) return Number(value)
+  if (/^[+-]?\d*\.\d+$/.test(value)) return Number(value)
+  const double = value.match(/^"((?:[^"\\]|\\.)*)"$/)
+  if (double) return double[1].replace(/\\(.)/g, '$1')
+  const single = value.match(/^'((?:[^']|'')*)'$/)
+  if (single) return single[1].replace(/''/g, "'")
+  return value
+}
+
+/**
+ * Parse a flow-style list (`[]` or `[a, b, c]`) into a real array.
+ * @param {string} raw
+ * @returns {Array<string | number | boolean | null>}
+ */
+function parseFlowList(raw) {
+  const inner = raw.trim().slice(1, -1).trim()
+  if (inner === '') return []
+  return inner.split(',').map(item => parseScalar(item))
+}
+
+/**
+ * Extract the `config:` block of the inserted row with a targeted line
+ * walk. The patch is a top-level list: `- insert:` at column 0, the row
+ * keys at 6-space indent, `config:` keys at 8, `interpreters` sub-keys
+ * at 10. Every key at indent 8 is kept — unknown keys included — so the
+ * real `normalizeConfig` sees exactly what the repository ships.
  * @param {string} patch
  * @returns {Record<string, unknown>}
  */
-function extractFirstHook(patch) {
+function extractPluginConfig(patch) {
   const lines = patch.split('\n')
-  const hooksIndex = lines.findIndex(line => /^ {8}hooks:\s*$/.test(line))
-  assert.notEqual(hooksIndex, -1, 'patch must declare a hooks: list at config level')
-  assert.equal(
-    /^ {8}hooks: \[\]\s*$/m.test(patch),
-    false,
-    'the shipped patch must not leave an empty hooks: [] behind',
-  )
+  const configIndex = lines.findIndex(line => /^ {6}config:\s*$/.test(line))
+  assert.notEqual(configIndex, -1, 'patch must contain a config: block for the inserted row')
 
-  // Entry start: the first `- name:` at hooks-item indent (10 spaces).
-  let start = -1
-  for (let i = hooksIndex + 1; i < lines.length; i++) {
+  const config = {}
+  let currentKey = null
+  for (let i = configIndex + 1; i < lines.length; i++) {
     const line = lines[i]
     if (line.trim() === '' || /^\s*#/.test(line)) continue
-    if (!/^ {10}\S/.test(line)) break // left the hooks list
-    if (/^ {10}- name:\s*/.test(line)) { start = i; break }
-  }
-  assert.notEqual(start, -1, 'patch must ship at least one hook entry')
-
-  const keyLine = lines[start].replace(/^ {10}- /, '')
-  const keyMatch = keyLine.match(/^(\w+):\s*(.*)$/)
-  assert.ok(keyMatch, `first key of the hook entry must parse: ${keyLine}`)
-  const hook = {}
-  let currentKey = keyMatch[1]
-  hook[currentKey] = keyMatch[2] === '' ? '' : keyMatch[2]
-
-  // Key indent inside the entry is 12 spaces; a block scalar's content
-  // sits deeper than its key line.
-  const contentIndent = /^ {10}- /.test(lines[start]) ? 12 : 0
-  let i = start + 1
-  while (i < lines.length) {
-    const line = lines[i]
-    if (line.trim() === '' || /^\s*#/.test(line)) { i++; continue }
     const indent = line.length - line.trimStart().length
-    if (indent < contentIndent) break // next entry or end of hooks list
-    const match = line.match(/^ {12}(\w+):\s*(.*)$/)
+    if (indent < 6) break // left the inserted row
+    const match = line.match(/^ {8}(\w+):\s*(.*)$/)
     if (match) {
       currentKey = match[1]
-      hook[currentKey] = match[2] === '' ? '' : match[2]
-      if (match[2].trim() === '|') {
-        // Block scalar: collect every following line indented deeper than
-        // the key, blank lines included, then dedent by the first
-        // non-blank line's indent.
-        const body = []
-        let j = i + 1
-        let base = null
-        while (j < lines.length) {
-          const cur = lines[j]
-          if (cur.trim() === '') { body.push(''); j++; continue }
-          const curIndent = cur.length - cur.trimStart().length
-          if (curIndent <= 12) break
-          if (base === null) base = curIndent
-          body.push(cur.slice(Math.min(curIndent, base)))
-          j++
-        }
-        // Drop trailing blank lines the block scalar would not keep.
-        while (body.length > 0 && body[body.length - 1] === '') body.pop()
-        hook[currentKey] = body.join('\n')
-        i = j
-        continue
+      const raw = match[2].trim()
+      if (raw === '') {
+        // Block-style value: `interpreters:` with sub-keys below is
+        // upgraded in the branch below; a block-style `hooks:` would stay
+        // '' here and the real normalizeConfig would reject it loudly
+        // (the repository ships the explicit flow form `hooks: []`).
+        config[currentKey] = ''
+      } else if (raw.startsWith('[')) {
+        config[currentKey] = parseFlowList(raw)
+      } else {
+        config[currentKey] = parseScalar(raw)
+      }
+    } else if (currentKey === 'interpreters') {
+      const sub = line.match(/^ {10}(\w+):\s*(.*)$/)
+      if (sub) {
+        config.interpreters = config.interpreters || {}
+        config.interpreters[sub[1]] = parseScalar(sub[2])
       }
     }
-    i++
   }
-
-  // Flow lists: `[a, b, c]` → array of strings.
-  for (const [key, value] of Object.entries(hook)) {
-    if (typeof value === 'string' && /^\[.*\]$/.test(value.trim())) {
-      hook[key] = value.trim().slice(1, -1).split(',').map(item => item.trim().replace(/^['"]|['"]$/g, '')).filter(item => item !== '')
-    }
-  }
-  if (hook.timeoutMs !== undefined) hook.timeoutMs = Number(hook.timeoutMs)
-  return hook
+  return config
 }
 
-test('patch: the shipped forward-events hook normalizes cleanly', () => {
+test('patch: the shipped config loads through normalizeConfig with an empty hooks list', () => {
   return readFile(PATCH_PATH, 'utf8').then(patch => {
-    const raw = extractFirstHook(patch)
-    assert.equal(raw.name, 'forward-events')
-    assert.deepEqual(raw.events, ['turn-complete', 'needs-input', 'needs-approval'])
-    assert.equal(raw.runtime, 'python')
-    assert.equal(raw.timeoutMs, 8000)
-    assert.equal(raw.enabled, undefined, 'enabled is not set: normalizeConfig must default it to true')
+    // The walk must see the real shipped values with their real types.
+    const config = extractPluginConfig(patch)
+    assert.equal(config.enabled, true, 'enabled must ship as true')
+    assert.deepEqual(config.interpreters, { python: '/usr/bin/python3', shell: '/bin/bash' })
+    assert.deepEqual(config.hooks, [], 'hooks must ship as an empty list, parsed to []')
 
-    const normalized = normalizeConfig({
-      enabled: true,
-      interpreters: { python: '/usr/bin/python3', shell: '/bin/bash' },
-      hooks: [raw],
-    })
-    assert.equal(normalized.hooks.length, 1)
-    const hook = normalized.hooks[0]
-    assert.equal(hook.name, 'forward-events')
-    assert.equal(hook.enabled, true, 'the hook must be enabled by default')
-    assert.deepEqual(hook.events, ['turn-complete', 'needs-input', 'needs-approval'])
-    assert.equal(hook.runtime, 'python')
-    assert.equal(hook.timeoutMs, 8000)
-
-    // Delivery contract: zero-dependency python, POSTs the
-    // {title, content, targetPackage, source} envelope to the user's own
-    // local service, short socket timeout, and every failure swallowed with
-    // exit 0 so a dead endpoint never touches DSH.
-    const script = hook.script
-    assert.match(script, /import urllib\.request/)
-    assert.match(script, /http:\/\/127\.0\.0\.1:18765\/send/)
-    assert.match(script, /timeout=3/)
-    assert.match(script, /sys\.exit\(0\)/)
-    assert.match(script, /except Exception/)
-    for (const env of ['DSH_EVENT', 'DSH_SUMMARY', 'DSH_SESSION_CWD', 'DSH_TURN']) {
-      assert.match(script, new RegExp(env), `script must read ${env}`)
-    }
-    assert.match(script, /'DSH · ' \+/, 'title must carry the DSH · prefix')
-    // The normalized hook's script must build the full envelope the docs
-    // advertise: {title, content, targetPackage, source}.
-    for (const field of ['title', 'content', 'targetPackage', 'source']) {
-      assert.match(script, new RegExp(`'${field}':`), `POST body must carry '${field}'`)
-    }
+    // Real loader path: feed the EXTRACTED config — not a hardcoded copy —
+    // into the real normalizeConfig and require the normalized result to
+    // agree with the extracted one.
+    const normalized = normalizeConfig(config)
+    assert.equal(normalized.enabled, config.enabled, 'normalized enabled must match the extracted value')
+    assert.deepEqual(normalized.interpreters, config.interpreters, 'normalized interpreters must match the extracted ones')
+    assert.deepEqual(normalized.hooks, config.hooks, 'normalized hooks must match the extracted list')
+    assert.deepEqual(normalized.hooks, [], 'the shipped hooks list must stay empty after normalization')
   })
 })
 
-test('patch: the plugin never claims the target service is its own', async () => {
+test('patch: placeholder-only guidance — no machine-specific values, points at the profile layer', async () => {
   const patch = await readFile(PATCH_PATH, 'utf8')
-  // The patch comments must state that the forwarded-to service is the
-  // user's own; the plugin does not provide or start it.
+  // Loader patch files are top-level arrays of entries.
+  assert.match(patch, /^- insert:\s*$/m, 'the patch must be a top-level list starting with - insert:')
+  // The empty shipped list must be explicit in the file body, not just
+  // inferred by the walk above.
+  assert.match(patch, /^ {8}hooks: \[\]\s*$/m)
+  // Generic guidance with placeholder endpoint/package only.
+  assert.match(patch, /com\.example\.app/, 'the example must use the placeholder package')
+  assert.match(patch, /http:\/\/127\.0\.0\.1:8080\/send/, 'the example must use the placeholder endpoint')
+  // Machine-specific values must never appear in the repository patch.
+  // (The patterns are written split so this guard test itself does not
+  // reintroduce the literal machine-specific strings into the repo.)
+  assert.doesNotMatch(patch, /dsh[port]al/)
+  assert.doesNotMatch(patch, /187[6]5/)
+  // The comments must say whose code hooks are and where machine-specific
+  // setups belong (the local profile layer).
   assert.match(patch, /YOUR configured code|your own/i)
-  assert.match(patch, /does not provide, start, or know about that service/i)
+  assert.match(patch, /does not provide, start, or know about/)
+  assert.match(patch, /profile layer/, 'the patch must point at the local profile layer')
 })

@@ -1,19 +1,36 @@
 # Event hooks: run Python or shell code when a DSH event happens.
 #
-# Hooks are YOUR configured code: the entry below forwards events to a
-# local service YOU run yourself (http://127.0.0.1:18765/send). The
-# plugin does not provide, start, or know about that service — change the
-# script to any command to deliver events however you like. A failing
-# hook never affects DSH. Add more entries under `hooks:` below.
+# The plugin ships NO hook of its own: `hooks:` below is an empty list.
+# Hooks are YOUR configured code — add entries under `hooks:` yourself.
+# Machine-specific setups (a personal delivery endpoint, a personal app
+# package) belong in your local profile layer
+# (~/.dsh/profiles/<profile>/cordis.patch.yml), never in this repository.
+# The plugin does not provide, start, or know about whatever service your
+# hooks talk to. A failing hook never affects DSH.
 #
-# The shipped forward-events hook POSTs {title, content, targetPackage,
-# source}. targetPackage decides which app the notification belongs to
-# on the phone: it shows up under that app's icon/name, and tapping it
-# opens that app. Delivery is environment-configurable (all three are
-# optional; the defaults below are this machine's local values):
-#   DSH_NOTIFY_URL            POST endpoint       (default: http://127.0.0.1:18765/send)
-#   DSH_NOTIFY_TARGET_PACKAGE target app package  (default: com.wintersold1er.dshportal)
-#   DSH_NOTIFY_SOURCE         payload source tag  (default: dsh-event-hooks)
+# Generic example (placeholders only — replace the endpoint and the
+# package with your own; see docs/DETAIL.md for the full field contract):
+#   hooks:
+#     - name: forward-event
+#       events: [turn-complete, needs-input]
+#       runtime: python
+#       timeoutMs: 8000
+#       script: |
+#         import json, os, sys
+#         import urllib.request
+#         url = os.environ.get('MY_SERVICE_URL', 'http://127.0.0.1:8080/send')
+#         payload = json.load(sys.stdin)
+#         request = urllib.request.Request(
+#             url,
+#             data=json.dumps({
+#                 'title': 'DSH ' + payload.get('event', 'event'),
+#                 'targetPackage': 'com.example.app',
+#             }).encode('utf-8'),
+#             headers={'Content-Type': 'application/json'},
+#             method='POST',
+#         )
+#         with urllib.request.urlopen(request, timeout=3) as response:
+#             response.read(1024)
 - insert:
     - id: event-hooks
       name: dsh-event-hooks
@@ -22,81 +39,4 @@
         interpreters:
           python: /usr/bin/python3
           shell: /bin/bash
-        hooks:
-          # Your own code, forwarded to your own local service. Every POST
-          # body is {title, content, targetPackage, source}: targetPackage
-          # marks the notification as belonging to that app on the phone
-          # (its icon and name), and tapping it opens that app. Endpoint,
-          # target app and source tag are overridable through the
-          # DSH_NOTIFY_* variables documented above.
-          - name: forward-events
-            events: [turn-complete, needs-input, needs-approval]
-            runtime: python
-            timeoutMs: 8000
-            script: |
-              import json, os, re, sys
-              import urllib.request
-
-              try:
-                  event = os.environ.get('DSH_EVENT', '')
-                  summary = os.environ.get('DSH_SUMMARY', '')
-                  cwd = os.environ.get('DSH_SESSION_CWD', '')
-                  turn = os.environ.get('DSH_TURN', '')
-
-                  short_names = {
-                      'turn-complete': '回合完成',
-                      'needs-input': '需要输入',
-                      'needs-approval': '需要审批',
-                  }
-                  title = 'DSH · ' + short_names.get(event, event or '事件')
-
-                  content = summary
-                  if not content:
-                      content = cwd
-                      if turn:
-                          content = f'{content} · 第 {turn} 轮' if content else f'第 {turn} 轮'
-                      if not content:
-                          content = event or 'DSH 事件'
-
-                  url = os.environ.get('DSH_NOTIFY_URL', 'http://127.0.0.1:18765/send')
-                  target_package = os.environ.get(
-                      'DSH_NOTIFY_TARGET_PACKAGE', 'com.wintersold1er.dshportal')
-                  source = os.environ.get('DSH_NOTIFY_SOURCE', 'dsh-event-hooks')
-
-                  request = urllib.request.Request(
-                      url,
-                      data=json.dumps({
-                          'title': title,
-                          'content': content,
-                          'targetPackage': target_package,
-                          'source': source,
-                      }).encode('utf-8'),
-                      headers={'Content-Type': 'application/json'},
-                      method='POST',
-                  )
-                  with urllib.request.urlopen(request, timeout=3) as response:
-                      # Capped read: the response body is the local service's
-                      # small JSON; the cap keeps a configurable endpoint from
-                      # pumping unbounded data into hook memory.
-                      response.read(1024)
-              except Exception as error:
-                  # A failing hook must never affect DSH: keep exit 0, but
-                  # leave one short reason on stderr (the plugin panel's
-                  # recent-runs list shows it) with any URL credentials
-                  # scrubbed out of the line.
-                  reason = f'{type(error).__name__}: {error}'
-                  reason = re.sub(r'//[^/@\s]+@', '//', reason)
-                  reason = re.sub(r'\?\S*', '', reason)
-                  sys.stderr.write('forward-events: ' + reason[:160] + '\n')
-              sys.exit(0)
-          # Add more hooks here: each entry needs name, events, runtime
-          # (python or shell) and script or file. Example — pure local
-          # work, no network involved:
-          # - name: log-turns
-          #   events: [turn-complete]
-          #   runtime: python
-          #   timeoutMs: 5000
-          #   script: |
-          #     import json, sys
-          #     with open('/tmp/dsh-hooks.log', 'a', encoding='utf-8') as fh:
-          #         fh.write(json.dumps(json.load(sys.stdin), ensure_ascii=False) + '\n')
+        hooks: []

@@ -41,22 +41,24 @@ The plugin renders a panel inside the DSH Web GUI — no separate web page:
 - `test/` — `node --test` suite: `config.test.mjs`, `executor.test.mjs`,
   `host.test.mjs`, `text.test.mjs`, `ui-routes.test.mjs`, `client.test.mjs`,
   `patch.test.mjs` (the shipped `cordis.patch.yml` must stay loadable by the
-  real `normalizeConfig`), `forward-events.test.mjs` (the shipped hook must
-  really deliver the envelope to a local sink).
+  real `normalizeConfig` — with an empty `hooks:` list),
+  `forward-events.test.mjs` (the documented example hook in `docs/DETAIL.md`
+  must really deliver the envelope to a local sink when run with python).
 
 ## Install
 
 Install the directory as a local bundle (DSH **Plugins** → **Add plugin**, or
 `plugin_manager` `install_bundle` with this absolute path). The bundle patch
-inserts the `event-hooks` row with working defaults: one enabled
-`forward-events` hook (python) that POSTs each event as JSON to
-`http://127.0.0.1:18765/send` — a local service **you** run yourself; the
-plugin neither provides nor starts it, and a failing hook never affects DSH.
-The POST body is `{title, content, targetPackage, source}`, and the
-endpoint, target app and source tag are environment-configurable
-(`DSH_NOTIFY_URL`, `DSH_NOTIFY_TARGET_PACKAGE`, `DSH_NOTIFY_SOURCE` — see
-the comments in `cordis.patch.yml`). Replace or extend `hooks:` with your
-own code.
+inserts the `event-hooks` row **with an empty `hooks:` list**: the plugin
+ships no hook of its own and never makes a network request on your behalf.
+Hooks are code you configure — add entries under `hooks:` yourself. Put
+machine-specific setups (a personal delivery endpoint, a personal app
+package) in your local profile layer
+(`~/.dsh/profiles/<profile>/cordis.patch.yml`), not in this repository;
+generic examples with placeholder values live in `cordis.patch.yml` and
+[docs/DETAIL.md](docs/DETAIL.md). The plugin does not provide, start, or
+know about whatever service your hooks talk to, and a failing hook never
+affects DSH.
 
 ## Verify
 
@@ -74,31 +76,21 @@ per-criterion evidence: [`docs/qa/scorecard.md`](docs/qa/scorecard.md).
 ## Hook examples (your code)
 
 Hooks are code you configure — the plugin only runs them when an event
-fires. The examples below are user-side examples: whatever an endpoint,
-service, or delivery setup a hook talks to is yours, the plugin neither
-ships nor knows about it.
+fires, and the repository ships no active hook (`hooks:` is an empty list).
+Whatever an endpoint, service, or delivery setup a hook talks to is yours;
+the plugin neither ships nor knows about it. Every example below is
+user-side code with **placeholder** values (`http://127.0.0.1:8080/send`,
+`com.example.app`) — replace them with your own.
 
 - Forward an event to your own local endpoint (a service you run yourself;
-  the plugin does not provide or start it). The shipped `forward-events`
-  hook POSTs `{title, content, targetPackage, source}`: `targetPackage`
-  decides which app the notification belongs to on the phone — it shows up
-  under that app's icon and name, and tapping it opens that app. Endpoint,
-  target app and source tag come from the environment with local-machine
-  defaults (`DSH_NOTIFY_URL` → `http://127.0.0.1:18765/send`,
-  `DSH_NOTIFY_TARGET_PACKAGE` → `com.wintersold1er.dshportal`,
-  `DSH_NOTIFY_SOURCE` → `dsh-event-hooks`):
-
-  ```yaml
-  hooks:
-    - name: forward-event
-      events: [turn-complete, needs-input]
-      runtime: shell
-      timeoutMs: 5000
-      script: |
-        curl -sS -m 5 -X POST "${DSH_NOTIFY_URL:-http://127.0.0.1:18765/send}" \
-          -H 'Content-Type: application/json' \
-          -d "{\"title\":\"DSH ${DSH_EVENT}\",\"content\":\"${DSH_SUMMARY}\",\"targetPackage\":\"${DSH_NOTIFY_TARGET_PACKAGE:-com.wintersold1er.dshportal}\"}"
-  ```
+  the plugin does not provide or start it). A full python example that POSTs
+  the rich notification envelope — `title`, `content`, `subText`,
+  `targetPackage`, `launchPackage`, `channelId`, `channelName`,
+  `importance`, `source`, plus `clickUrl` only when explicitly configured —
+  lives in [docs/DETAIL.md](docs/DETAIL.md#hook-examples-your-code), together
+  with the field-by-field contract (meaning, default behavior, and the
+  `clickUrl` trade-off: setting it overrides "tap opens the app" and jumps
+  to whatever can handle the URL scheme).
 
 - A generic hook with no network involved (append one line per event):
 
