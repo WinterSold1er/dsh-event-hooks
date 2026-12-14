@@ -113,6 +113,47 @@ test('a missing interpreter rejects instead of hanging', async () => {
   )
 })
 
+test('a hook that exits without reading stdin never crashes on async stdin EPIPE', async () => {
+  // `true` exits immediately without reading stdin; the oversized payload
+  // (256 KiB, well past the 64 KiB pipe buffer) races against the closed
+  // pipe, so writes fail with EPIPE. That error arrives as an asynchronous
+  // 'error' event on the stdin socket, which a try/catch around end() cannot
+  // see — unhandled, it would take down the host process.
+  const failures = []
+  const onUnhandledRejection = reason => failures.push(reason)
+  const onUncaughtException = error => failures.push(error)
+  process.on('unhandledRejection', onUnhandledRejection)
+  process.on('uncaughtException', onUncaughtException)
+  try {
+    const bigDetail = {
+      event: 'turn-complete',
+      sessionId: 's1',
+      turn: 3,
+      big: 'a'.repeat(256 * 1024),
+    }
+    const hook = {
+      name: 'no-reader',
+      runtime: 'shell',
+      script: 'true',
+      args: [],
+      env: {},
+      cwd: '',
+      timeoutMs: 0,
+      events: ['turn-complete'],
+      enabled: true,
+    }
+    for (let run = 0; run < 20; run++) {
+      const result = await runHook(hook, bigDetail, defaults, options)
+      assert.equal(result.code, 0, `run ${run} exited ${result.code}: ${result.stderr}`)
+      assert.equal(result.timedOut, false, `run ${run} should not time out`)
+    }
+    assert.deepEqual(failures, [], 'stdin EPIPE must not surface as an unhandled error')
+  } finally {
+    process.off('unhandledRejection', onUnhandledRejection)
+    process.off('uncaughtException', onUncaughtException)
+  }
+})
+
 test('hook output is capped at 64 KiB of bytes, not chunk count', async () => {
   // `seq 1 200000` prints ~1 MB, far past the cap, delivered in many chunks.
   const hook = {
